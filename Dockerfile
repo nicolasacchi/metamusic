@@ -13,7 +13,7 @@ COPY web/ ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     if [ -f package.json ]; then bun run build; else mkdir -p dist; fi
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # BEGIN T1-I1 toolchain pin (D-T1-3d): the DSP goldens are bit-exact and GOAMD64=v3 lets the compiler emit FMA. v1 is Go's
 # default; it is set explicitly so a base-image change cannot move it, and the build fails below if the binary says otherwise.
