@@ -114,6 +114,61 @@ export async function followJob<J extends { state: JobState }>(d: FollowDeps<J>)
   }
 }
 
+/**
+ * The takes whose next change refreshes the batch page: the live one furthest along (it ends first) and the next queued one
+ * (it starts, or a terminated batch cancels it, while the running takes are still settling).
+ */
+export function watchedJobs<J extends { state: JobState }>(jobs: readonly J[]): J[] {
+  let furthest: J | undefined;
+  for (const j of jobs) {
+    if (!TERMINAL.has(j.state) && (!furthest || LIVE_STATES.indexOf(j.state) > LIVE_STATES.indexOf(furthest.state))) furthest = j;
+  }
+  if (!furthest) return [];
+  const queued = jobs.find((j) => j.state === "queued");
+  return queued && queued !== furthest ? [furthest, queued] : [furthest];
+}
+
+export interface FollowBatchDeps<J extends { id: string; state: JobState }> {
+  /** get_batch into the page; false on failure. */
+  load: () => Promise<boolean>;
+  /** The batch as the page shows it. */
+  batch: () => { state: BatchState; jobs: readonly J[] } | null;
+  /** wait_for_job(job.state), at most POLL_MS; false on failure (never rejects). */
+  wait: (job: J) => Promise<boolean>;
+  sleep: (ms: number) => Promise<void>;
+  /** Aborted once the page is unmounted. */
+  signal: AbortSignal;
+}
+
+/**
+ * Loads the batch and keeps it current until it is over or the page is unmounted: a refresh as soon as a watched take changes
+ * state, and at least every POLL_MS. After a failure, and once every take has ended but the batch has not, it only polls.
+ */
+export async function followBatch<J extends { id: string; state: JobState }>(d: FollowBatchDeps<J>): Promise<void> {
+  // A wait that lost the race is still good for the next round while its take has not moved: never two for one state.
+  const pending = new Map<string, Promise<boolean>>();
+  const change = (j: J): Promise<boolean> => {
+    const key = `${j.id} ${j.state}`;
+    let p = pending.get(key);
+    if (!p) {
+      p = d.wait(j).finally(() => pending.delete(key));
+      pending.set(key, p);
+    }
+    return p;
+  };
+  for (let ok = await d.load(); !d.signal.aborted; ok = await d.load()) {
+    const b = d.batch();
+    if (b === null) return;
+    const watched = watchedJobs(b.jobs);
+    if (watched.length === 0 && b.state !== "active") return;
+    if (!ok || watched.length === 0 || !(await Promise.race(watched.map(change)))) {
+      if (d.signal.aborted) return;
+      await d.sleep(POLL_MS);
+    }
+    if (d.signal.aborted) return;
+  }
+}
+
 /** The Ledger tab fetches its first page once: an empty ledger must not trigger a refetch loop. */
 export function shouldLoadLedger(tab: string, loaded: boolean): boolean {
   return tab === "ledger" && !loaded;
