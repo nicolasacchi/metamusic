@@ -231,6 +231,28 @@ describe("morning channel (C384.4)", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("an event queued while a send is in flight goes out right after it, not at the next interval", async () => {
+    const sent: string[][] = [];
+    let onStart!: () => void;
+    let answer!: (r: PostResult) => void;
+    const started = new Promise<void>((res) => (onStart = res));
+    const answered = new Promise<PostResult>((res) => (answer = res)); // the ES2023 lib has no Promise.withResolvers
+    const { box } = rig(async (e) => {
+      sent.push(e.map((x) => x.id));
+      onStart();
+      return sent.length === 1 ? answered : { kind: "ok" };
+    });
+    const play = mev("a", { kind: "play" });
+    const complete = mev("a", { kind: "complete" });
+    await box.append(play);
+    await started;
+    await box.append(complete); // stored while the first POST still waits for its answer
+    answer({ kind: "ok" });
+    await box.idle();
+    expect(sent).toEqual([[play.id], [complete.id]]);
+    expect(await box.pending()).toBe(0);
+  });
+
   test("a failed send keeps the SAME event id for the retry (the server counts a replay as a duplicate)", async () => {
     const seen: string[] = [];
     let fail = true;
