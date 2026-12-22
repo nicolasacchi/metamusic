@@ -4,7 +4,7 @@ import type { createApi } from "../api/client";
 import { idempotentAction } from "../api/idem";
 import type { components } from "../api/schema";
 import { failure, type Res } from "./crateApi";
-import { normalizePage, type MarkIn } from "./karaoke";
+import { normalizePage, type MarkIn, type Page } from "./karaoke";
 
 type Api = ReturnType<typeof createApi>;
 type S = components["schemas"];
@@ -27,7 +27,7 @@ async function guard<T>(fallback: string, run: () => Promise<Res<T>>): Promise<R
 }
 
 /** get_track_diction: one page of lines (pass the previous page's next_cursor for the next). */
-export function getTrackDiction(api: Api, id: string, cursor?: string | null): Promise<Res<S["DictionLines"]>> {
+export function getTrackDiction(api: Api, id: string, cursor?: string | null): Promise<Res<Page>> {
   return guard("Could not load the diction of this take", async () => {
     const r = await api.GET("/api/tracks/{id}/diction", { params: { path: { id }, query: cursor ? { cursor } : {} } });
     return r.data ? { ok: true, value: normalizePage(r.data) } : failure(r.response.status, r.error, "Could not load the diction of this take");

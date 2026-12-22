@@ -7,32 +7,15 @@ import type { components } from "../src/api/schema";
 import { apiJSON, uniq } from "./helpers";
 import { allTerminal, assertOnlyDuplicateFailures, createHuman, estimate, first, newSeedChildren, pollBatch, recipe } from "./m3Api";
 
-export interface SongSummary {
-  id: string;
-  title: string;
-  angle: string | null;
-  muse_id: string | null;
-  draft_id: string | null;
-  root_track_id: string | null;
-  state: "draft" | "rendered" | "judged" | "picked";
-  takes: number;
-  pick: { take_id: string | null; source: string } | null;
-}
-export interface SongList {
-  items: SongSummary[];
-  next_cursor: string | null;
-  total: number;
-}
 type Schemas = components["schemas"];
+export type SongSummary = Schemas["SongSummary"];
+export type SongList = Schemas["SongsOutBody"];
 /**
- * get_song as these specs (the Owner) read it. `pick` is null while the Song has no Pick: a draft Song, a Song of discarded
- * takes only, a retired Song, and a new take until the Reconciler's second step (`pending` is true meanwhile). The
- * generated type leaves that null out, hence the `| null` here.
+ * get_song as these specs (the Owner) read it; the generated type makes the proposals optional because another role may not
+ * receive them. `pick` is null while the Song has no Pick: a draft Song, a Song of discarded takes only, a retired Song, and a
+ * new take until the Reconciler's second step (`pending` is true meanwhile).
  */
-export type SongDetail = Pick<Schemas["SongView"], "song" | "takes" | "takes_total" | "pending"> & {
-  pick: Schemas["PickView"] | null;
-  proposals: Schemas["PickProposal"][];
-};
+export type SongDetail = Pick<Schemas["SongView"], "song" | "takes" | "takes_total" | "pending" | "pick"> & Required<Pick<Schemas["SongView"], "proposals">>;
 export interface MuseOut {
   id: string;
   title: string;

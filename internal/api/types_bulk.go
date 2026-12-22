@@ -1,5 +1,7 @@
 package api
 
+import "github.com/danielgtaylor/huma/v2"
+
 // Pod bulk views (BULK-P6, C398.3, C398.4). Owner-only: none of these ever carries a RunPod pod id, a poll URL, a signature or a key.
 
 // PodCost is the money of one pod. Reserved is the overhead reserved when the pod was created; Settled is the lifetime at the frozen
@@ -48,6 +50,12 @@ type PodWindow struct {
 	ArmedAt      string `json:"armed_at"`
 	AutoDisarmAt string `json:"auto_disarm_at" doc:"armed_at plus MM_POD_WINDOW_MAX; the loop disarms and stops pods then"`
 }
+
+// PodWindow is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type podWindowShape PodWindow
+
+// Schema implements huma.SchemaProvider.
+func (PodWindow) Schema(r huma.Registry) *huma.Schema { return nullableSchema[podWindowShape](r) }
 
 // PodsStatus is the pods block of a pod backend's entry in get_provider_status.
 type PodsStatus struct {

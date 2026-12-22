@@ -18,7 +18,7 @@ func pickViewOut(viewer auth.Principal, v picks.PickView) PickView {
 		Evidence: RawRequest(v.Evidence), ChangedAt: v.ChangedAt, LastEventID: v.LastEventID, Seq: v.Seq, Pending: v.Pending, OpenProposals: v.OpenProposals,
 	}
 	if v.PinnedBy != nil && v.PinnedByKind != nil && v.PinnedByName != nil {
-		r := RefFor(viewer, *v.PinnedBy, *v.PinnedByKind, *v.PinnedByName)
+		r := PrincipalRefOrNull(RefFor(viewer, *v.PinnedBy, *v.PinnedByKind, *v.PinnedByName))
 		out.PinnedBy = &r
 	}
 	return out
@@ -83,7 +83,7 @@ func registerPicksL1(a huma.API, d Deps) {
 			out := &pinResultOut{}
 			out.Body = PinResult{Pick: pickViewOut(viewer, res.Pick), Changed: res.Changed}
 			if res.Proposal != nil {
-				pr := proposalOut(viewer, *res.Proposal)
+				pr := PickProposalOrNull(proposalOut(viewer, *res.Proposal))
 				out.Body.Proposal = &pr
 			}
 			return out, nil

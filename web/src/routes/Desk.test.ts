@@ -7,7 +7,7 @@ import { criticVerdictOf, editRationaleOf, ownerVerdictOf } from "../lib/deskVie
 
 const html = (c: unknown, props: Record<string, unknown>) => render(c as never, { props } as never).body;
 
-// A plan as the server sends it for a take nobody has judged: verdicts and edit are null, not objects (schema.d.ts says object).
+// A plan as the server sends it for a take nobody has judged: verdicts and edit are null, not objects.
 const serverPlan = {
   id: "p1", source: "take", job_id: null, batch_id: null, seed_index: null, track_id: "t1", parent_plan_id: null,
   base: { track_id: "t1", draft_id: null, title: "Alice's tune" }, seed: 1, cot: "full", title: "Alice's tune", bars: 2, meter: "4/4", q: "1/4=120",

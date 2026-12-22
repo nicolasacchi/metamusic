@@ -5,6 +5,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/nicolasacchi/metamusic/internal/ears/tierb"
 	"github.com/nicolasacchi/metamusic/internal/ladder"
 )
 
@@ -24,13 +25,22 @@ type (
 	TokenLoopsBlockOrNull TokenLoopsBlock
 	// StrengthOrNull is a ladder.Strength that may be null.
 	StrengthOrNull ladder.Strength
+	// TierBModelOrNull is a tierb.Model that may be null.
+	TierBModelOrNull tierb.Model
+	// TierBASRModelOrNull is a tierb.ASRModel that may be null.
+	TierBASRModelOrNull tierb.ASRModel
 )
 
 type (
-	silenceShape    SilenceBlock
-	clippingShape   ClippingBlock
-	tokenLoopsShape TokenLoopsBlock
-	strengthShape   ladder.Strength
+	silenceShape           SilenceBlock
+	clippingShape          ClippingBlock
+	tokenLoopsShape        TokenLoopsBlock
+	strengthShape          ladder.Strength
+	tierBModelShape        tierb.Model
+	tierBASRModelShape     tierb.ASRModel
+	tierBDictionShape      TierBDiction
+	tierBAdherenceShape    TierBAdherence
+	tierBWorstSectionShape TierBWorstSection
 )
 
 // Schema implements huma.SchemaProvider.
@@ -50,3 +60,28 @@ func (TokenLoopsBlockOrNull) Schema(r huma.Registry) *huma.Schema {
 
 // Schema implements huma.SchemaProvider.
 func (StrengthOrNull) Schema(r huma.Registry) *huma.Schema { return nullableObject[strengthShape](r) }
+
+// Schema implements huma.SchemaProvider.
+func (TierBModelOrNull) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[tierBModelShape](r)
+}
+
+// Schema implements huma.SchemaProvider.
+func (TierBASRModelOrNull) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[tierBASRModelShape](r)
+}
+
+// Schema implements huma.SchemaProvider: TierB.diction is only ever null or an object.
+func (TierBDiction) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[tierBDictionShape](r)
+}
+
+// Schema implements huma.SchemaProvider: TierB.adherence is only ever null or an object.
+func (TierBAdherence) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[tierBAdherenceShape](r)
+}
+
+// Schema implements huma.SchemaProvider: worst_section is only ever null or an object.
+func (TierBWorstSection) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[tierBWorstSectionShape](r)
+}

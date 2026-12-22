@@ -66,13 +66,13 @@ export function adherenceLine(t: TierB): string {
   return `Melody follows the plan about ${pct(a.melody_chroma)} % (coarse: pitch classes only)${shift}.`;
 }
 
-/** The pinned models that ran. Each is null in the answer when its stage did not run (the generated types call them required). */
+/** The pinned models that ran; one is null when its stage did not run. */
 export function modelsLine(t: TierB): string {
-  const m = t.models as { asr: TierB["models"]["asr"] | null; pitch: TierB["models"]["pitch"] | null; separator: TierB["models"]["separator"] | null } | null;
+  const m = t.models;
   const parts: string[] = [];
-  if (m?.asr) parts.push(`${m.asr.name} (${m.asr.compute_type})`);
-  if (m?.pitch) parts.push(`pitch tracker ${m.pitch.name}`);
-  if (m?.separator) parts.push(`vocal separator ${m.separator.name}`);
+  if (m.asr) parts.push(`${m.asr.name} (${m.asr.compute_type})`);
+  if (m.pitch) parts.push(`pitch tracker ${m.pitch.name}`);
+  if (m.separator) parts.push(`vocal separator ${m.separator.name}`);
   return parts.length ? `Heard with ${parts.join(", ")}.` : "No model ran.";
 }
 

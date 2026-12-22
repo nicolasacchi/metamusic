@@ -52,11 +52,11 @@ func kindOfKey(key string) string {
 	return kind
 }
 
-func svPick(v auth.Principal, p *picks.PickView) *PickView {
+func svPick(v auth.Principal, p *picks.PickView) *PickViewOrNull {
 	if p == nil {
 		return nil
 	}
-	out := &PickView{TakeID: p.TakeID, Source: string(p.Source), PinnedTakeID: p.PinnedTakeID, PinIneligible: p.PinIneligible, PinnedAt: p.PinnedAt,
+	out := &PickViewOrNull{TakeID: p.TakeID, Source: string(p.Source), PinnedTakeID: p.PinnedTakeID, PinIneligible: p.PinIneligible, PinnedAt: p.PinnedAt,
 		Evidence: RawRequest(p.Evidence), ChangedAt: p.ChangedAt, LastEventID: p.LastEventID, Seq: p.Seq, Pending: p.Pending, OpenProposals: p.OpenProposals}
 	if p.PinnedBy != nil {
 		kind, name := kindOfKey(*p.PinnedBy), *p.PinnedBy
@@ -66,7 +66,7 @@ func svPick(v auth.Principal, p *picks.PickView) *PickView {
 		if p.PinnedByName != nil {
 			name = *p.PinnedByName
 		}
-		ref := RefFor(v, *p.PinnedBy, kind, name)
+		ref := PrincipalRefOrNull(RefFor(v, *p.PinnedBy, kind, name))
 		out.PinnedBy = &ref
 	}
 	if len(out.Evidence) == 0 {
@@ -102,10 +102,9 @@ func songViewWire(v auth.Principal, w songview.View) SongView {
 			Retired: w.Song.Retired, RetiredInto: w.Song.RetiredInto},
 		Takes: []TakeCard{}, TakesTotal: w.TakesTotal, Pick: svPick(v, w.Pick), Proposals: []PickProposal{}, Events: []PickEvent{}, Sessions: []SongSession{}, Pending: w.Pending,
 		Records: []SongRecordRef{}, Crates: []SongCrateRef{},
-		Muse: w.Muse,
 	}
 	if w.Muse != nil {
-		m := *w.Muse
+		m := MuseRefOrNull(*w.Muse)
 		out.Muse = &m
 	}
 	for _, r := range w.Records {
@@ -182,7 +181,7 @@ func boardWire(b board.Board) Board {
 		out.Columns = append(out.Columns, BoardColumn{Angle: c.Angle, Songs: c.Songs})
 	}
 	for _, r := range b.Rows {
-		row := BoardRow{Muse: r.Muse, SongsTotal: r.SongsTotal, Counts: BoardCounts{Draft: r.Counts.Draft, Rendered: r.Counts.Rendered, Judged: r.Counts.Judged, Picked: r.Counts.Picked, Queued: r.Counts.Queued},
+		row := BoardRow{Muse: (*MuseRefOrNull)(r.Muse), SongsTotal: r.SongsTotal, Counts: BoardCounts{Draft: r.Counts.Draft, Rendered: r.Counts.Rendered, Judged: r.Counts.Judged, Picked: r.Counts.Picked, Queued: r.Counts.Queued},
 			Cells: []BoardCell{}, ChipsMore: r.ChipsMore, NextUnassignedCursor: r.NextUnassignedCursor}
 		for _, c := range r.Cells {
 			cell := BoardCell{Angle: c.Angle, Chips: []SongChip{}}

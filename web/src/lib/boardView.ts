@@ -23,7 +23,7 @@ export interface GridCell {
 }
 export interface GridRow {
   key: string;
-  muse: S["MuseRef"] | null;
+  muse: S["BoardRow"]["muse"];
   label: string;
   songsTotal: number;
   counts: S["BoardCounts"];

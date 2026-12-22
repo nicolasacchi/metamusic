@@ -616,10 +616,10 @@ type editCrateItemsIn struct {
 
 // CurationSettings are the two privacy opt-ins (D-L2-16).
 type CurationSettings struct {
-	ExportMuseNames   bool          `json:"export_muse_names" doc:"Tape files carry the inspiring Muse's name"`
-	SubsonicMuseNames bool          `json:"subsonic_muse_names" doc:"Automatic Subsonic groupings are named by their Muse"`
-	UpdatedAt         *string       `json:"updated_at" nullable:"true"`
-	UpdatedBy         *PrincipalRef `json:"updated_by"`
+	ExportMuseNames   bool                `json:"export_muse_names" doc:"Tape files carry the inspiring Muse's name"`
+	SubsonicMuseNames bool                `json:"subsonic_muse_names" doc:"Automatic Subsonic groupings are named by their Muse"`
+	UpdatedAt         *string             `json:"updated_at" nullable:"true"`
+	UpdatedBy         *PrincipalRefOrNull `json:"updated_by"`
 }
 type curationSettingsOut struct{ Body CurationSettings }
 

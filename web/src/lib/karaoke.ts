@@ -5,7 +5,8 @@ import type { components } from "../api/schema";
 type S = components["schemas"];
 export type Line = S["DictionLine"];
 export type Word = S["DictionWord"];
-export type Page = S["DictionLines"];
+/** A page as the view reads it: normalizePage made its lists lists (the server sends null lexicon hits for a take without any). */
+export type Page = S["DictionLines"] & { lexicon_hits: S["LexiconHit"][] };
 export type MarkValue = "clear" | "unclear" | "none";
 export type MarkIn = S["MarkIn"];
 
@@ -109,8 +110,8 @@ export function mergePages(a: Page, b: Page): Page {
   return { ...a, lines, truncated: b.truncated, next_cursor: b.next_cursor };
 }
 
-/** The server marks empty lists required, but a Go nil slice arrives as null: every list of a page is made a list. */
-export function normalizePage(p: Page): Page {
+/** An empty list can arrive as null (a Go nil slice): every list of a page is made a list. */
+export function normalizePage(p: S["DictionLines"]): Page {
   return {
     ...p,
     lines: (p.lines ?? []).map((l) => ({ ...l, words: l.words ?? [] })),

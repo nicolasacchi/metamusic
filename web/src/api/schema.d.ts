@@ -3875,7 +3875,12 @@ export interface components {
             cells: components["schemas"]["BoardCell"][];
             chips_more: boolean;
             counts: components["schemas"]["BoardCounts"];
-            muse: components["schemas"]["MuseRef"];
+            muse: {
+                artist: string | null;
+                id: string;
+                kind: string;
+                title: string;
+            } | null;
             next_unassigned_cursor: string | null;
             /** Format: int64 */
             songs_total: number;
@@ -4776,7 +4781,24 @@ export interface components {
             provenance: string;
             scores: components["schemas"]["Scores"];
             /** @description A duel critic's share of verdicts that named slot A; else null */
-            slot_bias: components["schemas"]["SlotBiasOf"];
+            slot_bias: {
+                /** @description At least 20 verdicts and 0.5 is outside the interval */
+                biased: boolean;
+                /** Format: double */
+                hi: number;
+                /** Format: double */
+                lo: number;
+                /**
+                 * Format: int64
+                 * @description Verdicts that named a slot
+                 */
+                n: number;
+                /**
+                 * Format: double
+                 * @description Share that named slot A
+                 */
+                share: number;
+            } | null;
             /**
              * @description The ratings state, or the duels state when ratings is insufficient (lines for a label critic)
              * @enum {string}
@@ -4793,7 +4815,14 @@ export interface components {
             /** @description Automatic Subsonic groupings are named by their Muse */
             subsonic_muse_names: boolean;
             updated_at: string | null;
-            updated_by: components["schemas"]["PrincipalRef"];
+            updated_by: {
+                /** @description Principal key (kind:id); "human" for the operator as seen by an agent */
+                id: string;
+                /** @description human, device, agent or system */
+                kind: string;
+                /** @description Display name; "human" or "device" for agents */
+                name: string;
+            } | null;
         };
         DecideResult: {
             applied?: components["schemas"]["MapResult"];
@@ -4921,8 +4950,8 @@ export interface components {
             /** @enum {string} */
             basis: "asr" | "proportional";
             lang: string;
-            /** @description At most 10, most mangled first; on the first page only */
-            lexicon_hits: components["schemas"]["LexiconHit"][];
+            /** @description At most 10, most mangled first; on the first page only, null when the take has none */
+            lexicon_hits: components["schemas"]["LexiconHit"][] | null;
             lines: components["schemas"]["DictionLine"][];
             next_cursor: string | null;
             thresholds: components["schemas"]["Thresholds"];
@@ -6327,23 +6356,6 @@ export interface components {
              */
             total: number;
         };
-        LibraryModel: {
-            /** Format: int64 */
-            muses?: number;
-            /**
-             * Format: int64
-             * @description Entries waiting in the provenance queue
-             */
-            pending: number;
-            /** Format: int64 */
-            sessions: number;
-            songs: components["schemas"]["SongStateCounts"];
-            /**
-             * Format: int64
-             * @description Newest Sound taxonomy version; 0 when none exists yet
-             */
-            taxonomy_version: number;
-        };
         Lineage: {
             /** Format: int64 */
             generation: number;
@@ -7075,12 +7087,6 @@ export interface components {
             /** Format: int64 */
             songs_total: number;
         };
-        MuseRef: {
-            artist: string | null;
-            id: string;
-            kind: string;
-            title: string;
-        };
         MuseSummary: {
             artist: string | null;
             brief: string | null;
@@ -7606,7 +7612,12 @@ export interface components {
         PatchDiff: {
             abc?: components["schemas"]["BarChange"][] | null;
             lyrics: components["schemas"]["PatchLineChange"][] | null;
-            style: components["schemas"]["PatchStyleChange"];
+            style: {
+                added: string[] | null;
+                after: string;
+                before: string;
+                removed: string[] | null;
+            } | null;
         };
         PatchLineChange: {
             after: string;
@@ -7674,12 +7685,6 @@ export interface components {
             kind: string;
             label: string;
         };
-        PatchStyleChange: {
-            added: string[] | null;
-            after: string;
-            before: string;
-            removed: string[] | null;
-        };
         PeaksLevel: {
             /** Format: double */
             duration_s: number;
@@ -7741,15 +7746,22 @@ export interface components {
         PickView: {
             changed_at: string;
             /** @description mm.pick/1 evidence */
-            evidence?: Record<string, never>;
+            evidence: Record<string, never>;
             last_event_id: string;
             /** Format: int64 */
-            open_proposals?: number;
+            open_proposals: number;
             pending: boolean;
             pin_ineligible: boolean;
-            pinned_at?: string | null;
-            pinned_by?: components["schemas"]["PrincipalRef"];
-            pinned_take_id?: string | null;
+            pinned_at: string | null;
+            pinned_by: {
+                /** @description Principal key (kind:id); "human" for the operator as seen by an agent */
+                id: string;
+                /** @description human, device, agent or system */
+                kind: string;
+                /** @description Display name; "human" or "device" for agents */
+                name: string;
+            } | null;
+            pinned_take_id: string | null;
             /** Format: int64 */
             seq: number;
             /** @enum {string} */
@@ -7765,7 +7777,18 @@ export interface components {
         PinResult: {
             changed: boolean;
             pick: components["schemas"]["PickView"];
-            proposal: components["schemas"]["PickProposal"];
+            proposal: {
+                created_at: string;
+                decided_at: string | null;
+                decided_by: string | null;
+                id: string;
+                proposed_by: components["schemas"]["PrincipalRef"];
+                rationale: string;
+                song_id: string;
+                /** @enum {string} */
+                state: "open" | "accepted" | "dismissed" | "superseded" | "expired";
+                take_id: string;
+            } | null;
         };
         PingOutBody: {
             /** @description Always true */
@@ -7789,7 +7812,10 @@ export interface components {
             /** @enum {string|null} */
             critic_verdict: "liked" | "rejected" | null;
             display?: components["schemas"]["PlanDisplay"];
-            edit: components["schemas"]["PlanEdit"];
+            edit: {
+                ops: components["schemas"]["ScoreEditOp"][] | null;
+                rationale: string | null;
+            } | null;
             /** Format: int64 */
             expected_audio_s: number;
             id: string;
@@ -7865,26 +7891,9 @@ export interface components {
             created_at: string;
             plan_id: string;
         };
-        PlanCriticVerdict: {
-            by: components["schemas"]["PrincipalRef"];
-            decided_at: string;
-            note: string | null;
-            /** @enum {string|null} */
-            verdict: "liked" | "rejected" | null;
-        };
         PlanDisplay: {
             abc: string;
             bar_spans: components["schemas"]["PlanBarSpan"][] | null;
-        };
-        PlanEdit: {
-            ops: components["schemas"]["ScoreEditOp"][] | null;
-            rationale: string | null;
-        };
-        PlanOwnerVerdict: {
-            decided_at: string;
-            note: string | null;
-            /** @enum {string|null} */
-            verdict: "liked" | "rejected" | null;
         };
         PlanPage: {
             items: components["schemas"]["PlanSummary"][] | null;
@@ -7961,8 +7970,19 @@ export interface components {
             verdict: "liked" | "rejected" | null;
         };
         PlanVerdicts: {
-            critic: components["schemas"]["PlanCriticVerdict"];
-            owner: components["schemas"]["PlanOwnerVerdict"];
+            critic: {
+                by: components["schemas"]["PrincipalRef"];
+                decided_at: string;
+                note: string | null;
+                /** @enum {string|null} */
+                verdict: "liked" | "rejected" | null;
+            } | null;
+            owner: {
+                decided_at: string;
+                note: string | null;
+                /** @enum {string|null} */
+                verdict: "liked" | "rejected" | null;
+            } | null;
         };
         PlanVoice: {
             /** Format: int64 */
@@ -8049,11 +8069,6 @@ export interface components {
             state: "intent" | "creating" | "booting" | "ready" | "busy" | "orphaned" | "terminating" | "terminated";
             terminated_at: string | null;
         };
-        PodWindow: {
-            armed_at: string;
-            /** @description armed_at plus MM_POD_WINDOW_MAX; the loop disarms and stops pods then */
-            auto_disarm_at: string;
-        };
         PodsStatus: {
             /** @description Open pod alert codes: events of live pods and an open pod trip */
             alerts: string[];
@@ -8071,7 +8086,11 @@ export interface components {
             safety: "verified" | "failed" | "inconclusive" | "unverified";
             /** @description The latest canary row names the configured image digest */
             safety_digest_matches: boolean;
-            window: components["schemas"]["PodWindow"];
+            window: {
+                armed_at: string;
+                /** @description armed_at plus MM_POD_WINDOW_MAX; the loop disarms and stops pods then */
+                auto_disarm_at: string;
+            } | null;
         };
         Point: {
             /** Format: int64 */
@@ -8656,52 +8675,6 @@ export interface components {
             /** Format: double */
             trusted_lower: number;
         };
-        Score: {
-            /**
-             * Format: int64
-             * @description Pairs the critic called the way the operator did
-             */
-            agree: number;
-            /**
-             * Format: double
-             * @description Pairs on which the critic has a value, over the pairs of the window
-             */
-            coverage: number;
-            /** @description Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested */
-            disagreements?: string[] | null;
-            /**
-             * Format: double
-             * @description Wilson 95 % upper bound at n_eff
-             */
-            hi: number;
-            /**
-             * Format: double
-             * @description Wilson 95 % lower bound at n_eff
-             */
-            lo: number;
-            /**
-             * Format: int64
-             * @description Effective sample size: the smaller of the pairs the critic called and the distinct takes in them
-             */
-            n_eff: number;
-            /**
-             * Format: int64
-             * @description Pairs of the reference on which the critic has a value
-             */
-            pairs: number;
-            /**
-             * Format: int64
-             * @description Pairs on which the critic called a winner
-             */
-            predicted: number;
-            /**
-             * Format: double
-             * @description agree / predicted
-             */
-            rate: number;
-            /** @enum {string} */
-            state: "insufficient" | "unknown" | "trusted" | "contrary";
-        };
         ScoreEditOp: {
             abc?: string;
             /** Format: int64 */
@@ -8747,7 +8720,14 @@ export interface components {
             errors: components["schemas"]["ScoreReportError"][] | null;
             /** Format: int64 */
             events: number;
-            header: components["schemas"]["ScoreReportHeader"];
+            header: {
+                /** Format: double */
+                bpm: number | null;
+                key: string;
+                meter: string;
+                q: string;
+                unit: string;
+            } | null;
             ok: boolean;
             /** Format: double */
             seconds_per_bar: number | null;
@@ -8763,14 +8743,6 @@ export interface components {
             /** Format: int64 */
             line: number;
             rule: string;
-        };
-        ScoreReportHeader: {
-            /** Format: double */
-            bpm: number | null;
-            key: string;
-            meter: string;
-            q: string;
-            unit: string;
         };
         ScoreReportSection: {
             /** Format: int64 */
@@ -8803,9 +8775,144 @@ export interface components {
             line: number;
         };
         Scores: {
-            duels: components["schemas"]["Score"];
-            lines: components["schemas"]["Score"];
-            ratings: components["schemas"]["Score"];
+            duels: {
+                /**
+                 * Format: int64
+                 * @description Pairs the critic called the way the operator did
+                 */
+                agree: number;
+                /**
+                 * Format: double
+                 * @description Pairs on which the critic has a value, over the pairs of the window
+                 */
+                coverage: number;
+                /** @description Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested */
+                disagreements?: string[] | null;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % upper bound at n_eff
+                 */
+                hi: number;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % lower bound at n_eff
+                 */
+                lo: number;
+                /**
+                 * Format: int64
+                 * @description Effective sample size: the smaller of the pairs the critic called and the distinct takes in them
+                 */
+                n_eff: number;
+                /**
+                 * Format: int64
+                 * @description Pairs of the reference on which the critic has a value
+                 */
+                pairs: number;
+                /**
+                 * Format: int64
+                 * @description Pairs on which the critic called a winner
+                 */
+                predicted: number;
+                /**
+                 * Format: double
+                 * @description agree / predicted
+                 */
+                rate: number;
+                /** @enum {string} */
+                state: "insufficient" | "unknown" | "trusted" | "contrary";
+            } | null;
+            lines: {
+                /**
+                 * Format: int64
+                 * @description Pairs the critic called the way the operator did
+                 */
+                agree: number;
+                /**
+                 * Format: double
+                 * @description Pairs on which the critic has a value, over the pairs of the window
+                 */
+                coverage: number;
+                /** @description Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested */
+                disagreements?: string[] | null;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % upper bound at n_eff
+                 */
+                hi: number;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % lower bound at n_eff
+                 */
+                lo: number;
+                /**
+                 * Format: int64
+                 * @description Effective sample size: the smaller of the pairs the critic called and the distinct takes in them
+                 */
+                n_eff: number;
+                /**
+                 * Format: int64
+                 * @description Pairs of the reference on which the critic has a value
+                 */
+                pairs: number;
+                /**
+                 * Format: int64
+                 * @description Pairs on which the critic called a winner
+                 */
+                predicted: number;
+                /**
+                 * Format: double
+                 * @description agree / predicted
+                 */
+                rate: number;
+                /** @enum {string} */
+                state: "insufficient" | "unknown" | "trusted" | "contrary";
+            } | null;
+            ratings: {
+                /**
+                 * Format: int64
+                 * @description Pairs the critic called the way the operator did
+                 */
+                agree: number;
+                /**
+                 * Format: double
+                 * @description Pairs on which the critic has a value, over the pairs of the window
+                 */
+                coverage: number;
+                /** @description Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested */
+                disagreements?: string[] | null;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % upper bound at n_eff
+                 */
+                hi: number;
+                /**
+                 * Format: double
+                 * @description Wilson 95 % lower bound at n_eff
+                 */
+                lo: number;
+                /**
+                 * Format: int64
+                 * @description Effective sample size: the smaller of the pairs the critic called and the distinct takes in them
+                 */
+                n_eff: number;
+                /**
+                 * Format: int64
+                 * @description Pairs of the reference on which the critic has a value
+                 */
+                pairs: number;
+                /**
+                 * Format: int64
+                 * @description Pairs on which the critic called a winner
+                 */
+                predicted: number;
+                /**
+                 * Format: double
+                 * @description agree / predicted
+                 */
+                rate: number;
+                /** @enum {string} */
+                state: "insufficient" | "unknown" | "trusted" | "contrary";
+            } | null;
         };
         SectionOut: {
             /** Format: double */
@@ -9025,24 +9132,6 @@ export interface components {
             /** Format: double */
             window_lufs: number | null;
         };
-        SlotBiasOf: {
-            /** @description At least 20 verdicts and 0.5 is outside the interval */
-            biased: boolean;
-            /** Format: double */
-            hi: number;
-            /** Format: double */
-            lo: number;
-            /**
-             * Format: int64
-             * @description Verdicts that named a slot
-             */
-            n: number;
-            /**
-             * Format: double
-             * @description Share that named slot A
-             */
-            share: number;
-        };
         SlotOp: {
             /** @description sequence: pin this Song first */
             first_song_id?: string;
@@ -9174,22 +9263,6 @@ export interface components {
             id: string;
             name: string;
         };
-        SongDraft: {
-            group_key: string | null;
-            id: string;
-            label: string;
-            request_id?: string;
-            /** Format: int64 */
-            revision: number;
-            status: string;
-        };
-        SongLineage: {
-            /** Format: int64 */
-            children_total: number;
-            /** Format: int64 */
-            generations: number;
-            root_track_id: string;
-        };
         SongPR: {
             addresses: components["schemas"]["PatchAddress"][];
             author: components["schemas"]["PrincipalRef"];
@@ -9221,11 +9294,6 @@ export interface components {
             renders: components["schemas"]["PatchRender"][];
             title: string | null;
         };
-        SongPickRef: {
-            /** @enum {string} */
-            source: "pinned" | "ladder" | "stars" | "newest";
-            take_id: string;
-        };
         SongRecordRef: {
             id: string;
             /** @enum {string} */
@@ -9245,7 +9313,18 @@ export interface components {
             };
             /** Format: int64 */
             taxonomy_version: number;
-            tempo: components["schemas"]["TempoDetail"];
+            tempo: {
+                /** @enum {string} */
+                basis: "measured" | "declared" | "plan";
+                /** Format: double */
+                measured_bpm: number | null;
+                mismatch: boolean;
+                octave: boolean;
+                /** Format: double */
+                plan_bpm: number | null;
+                /** Format: double */
+                requested_bpm: number | null;
+            } | null;
             unmapped: string[];
         };
         SongStateCounts: {
@@ -9269,7 +9348,11 @@ export interface components {
             muse_id?: string | null;
             /** Format: int64 */
             open_proposals?: number;
-            pick: components["schemas"]["SongPickRef"];
+            pick: {
+                /** @enum {string} */
+                source: "pinned" | "ladder" | "stars" | "newest";
+                take_id: string;
+            } | null;
             /** Format: int64 */
             queued_jobs?: number;
             root_track_id: string | null;
@@ -9282,7 +9365,15 @@ export interface components {
         };
         SongView: {
             crates: components["schemas"]["SongCrateRef"][];
-            draft?: components["schemas"]["SongDraft"];
+            draft?: {
+                group_key: string | null;
+                id: string;
+                label: string;
+                request_id?: string;
+                /** Format: int64 */
+                revision: number;
+                status: string;
+            } | null;
             events?: components["schemas"]["PickEvent"][];
             features: {
                 /** Format: double */
@@ -9293,10 +9384,45 @@ export interface components {
                 subject: components["schemas"]["FeaturesSubject"];
                 tempo: components["schemas"]["FeaturesTempo"];
             } | null;
-            lineage: components["schemas"]["SongLineage"];
-            muse?: components["schemas"]["MuseRef"];
+            lineage: {
+                /** Format: int64 */
+                children_total: number;
+                /** Format: int64 */
+                generations: number;
+                root_track_id: string;
+            } | null;
+            muse?: {
+                artist: string | null;
+                id: string;
+                kind: string;
+                title: string;
+            } | null;
             pending: boolean;
-            pick: components["schemas"]["PickView"];
+            pick: {
+                changed_at: string;
+                /** @description mm.pick/1 evidence */
+                evidence?: Record<string, never>;
+                last_event_id: string;
+                /** Format: int64 */
+                open_proposals?: number;
+                pending: boolean;
+                pin_ineligible: boolean;
+                pinned_at?: string | null;
+                pinned_by?: {
+                    /** @description Principal key (kind:id); "human" for the operator as seen by an agent */
+                    id: string;
+                    /** @description human, device, agent or system */
+                    kind: string;
+                    /** @description Display name; "human" or "device" for agents */
+                    name: string;
+                } | null;
+                pinned_take_id?: string | null;
+                /** Format: int64 */
+                seq: number;
+                /** @enum {string} */
+                source: "none" | "pinned" | "ladder" | "stars" | "newest";
+                take_id: string | null;
+            } | null;
             proposals?: components["schemas"]["PickProposal"][];
             records: components["schemas"]["SongRecordRef"][];
             sessions?: components["schemas"]["SongSession"][];
@@ -9465,7 +9591,23 @@ export interface components {
             imports?: components["schemas"]["ImportStats"];
             judgments: components["schemas"]["JudgmentCounters"];
             /** @description Songs, Muses and Sessions; null on a pre-L1 schema */
-            library_model: components["schemas"]["LibraryModel"];
+            library_model: {
+                /** Format: int64 */
+                muses?: number;
+                /**
+                 * Format: int64
+                 * @description Entries waiting in the provenance queue
+                 */
+                pending: number;
+                /** Format: int64 */
+                sessions: number;
+                songs: components["schemas"]["SongStateCounts"];
+                /**
+                 * Format: int64
+                 * @description Newest Sound taxonomy version; 0 when none exists yet
+                 */
+                taxonomy_version: number;
+            } | null;
             loudness: components["schemas"]["LoudnessStats"];
             /** Format: int64 */
             playlists: number;
@@ -9647,7 +9789,14 @@ export interface components {
             has_ears: boolean;
             id: string;
             is_pick: boolean;
-            ladder?: components["schemas"]["TakeLadder"];
+            ladder?: {
+                /** Format: int64 */
+                n_duels: number;
+                /** Format: double */
+                sd: number;
+                /** Format: double */
+                u: number;
+            } | null;
             lossy: boolean;
             origin: string;
             parent_track_id: string | null;
@@ -9660,7 +9809,12 @@ export interface components {
              */
             stars: number | null;
             status: string;
-            tempo: components["schemas"]["TakeTempo"];
+            tempo: {
+                /** Format: double */
+                measured_bpm: number | null;
+                /** Format: double */
+                requested_bpm: number | null;
+            } | null;
             title: string;
         };
         TakeEdit: {
@@ -9675,14 +9829,6 @@ export interface components {
             /** Format: double */
             to_s: number | null;
             tracks: string[];
-        };
-        TakeLadder: {
-            /** Format: int64 */
-            n_duels: number;
-            /** Format: double */
-            sd: number;
-            /** Format: double */
-            u: number;
         };
         TakePlan: {
             cross_engine: boolean;
@@ -9717,12 +9863,6 @@ export interface components {
             /** Format: double */
             to_s: number;
             track_id: string;
-        };
-        TakeTempo: {
-            /** Format: double */
-            measured_bpm: number | null;
-            /** Format: double */
-            requested_bpm: number | null;
         };
         Tape: {
             accepted_warnings: boolean;
@@ -9904,18 +10044,6 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
-        TempoDetail: {
-            /** @enum {string} */
-            basis: "measured" | "declared" | "plan";
-            /** Format: double */
-            measured_bpm: number | null;
-            mismatch: boolean;
-            octave: boolean;
-            /** Format: double */
-            plan_bpm: number | null;
-            /** Format: double */
-            requested_bpm: number | null;
-        };
         TermCount: {
             /** Format: int64 */
             count: number;
@@ -9939,12 +10067,35 @@ export interface components {
             mixed: number;
         };
         TierB: {
-            adherence: components["schemas"]["TierBAdherence"];
+            adherence: {
+                /** @example coarse */
+                basis: string;
+                /** @enum {string} */
+                key_relation: "exact" | "relative" | "different" | "unknown";
+                /** Format: double */
+                melody_chroma: number | null;
+                sections: components["schemas"]["TierBAdherenceSection"][];
+                /** Format: double */
+                tempo_ratio: number | null;
+                /** @example measured */
+                timing_source: string;
+                /** Format: int64 */
+                transpose_mode: number | null;
+            } | null;
             artifact: components["schemas"]["TierBArtifact"];
             /** @description What the machine cannot judge; read before trusting the numbers */
             blind_spots: string[];
             code: string | null;
-            diction: components["schemas"]["TierBDiction"];
+            diction: {
+                overall: components["schemas"]["TierBDictionOverall"];
+                /** @description At most 30, in song order */
+                sections: components["schemas"]["TierBSection"][];
+                worst_section: {
+                    /** Format: double */
+                    cer: number;
+                    label: string;
+                } | null;
+            } | null;
             flags: components["schemas"]["AnalysisFlag"][];
             forced: boolean;
             language: string;
@@ -9959,26 +10110,6 @@ export interface components {
             status: "ok" | "error";
             timings: components["schemas"]["TierBTimings"];
             track_id: string;
-        };
-        TierBASRModel: {
-            compute_type: string;
-            name: string;
-            sha256: string;
-        };
-        TierBAdherence: {
-            /** @example coarse */
-            basis: string;
-            /** @enum {string} */
-            key_relation: "exact" | "relative" | "different" | "unknown";
-            /** Format: double */
-            melody_chroma: number | null;
-            sections: components["schemas"]["TierBAdherenceSection"][];
-            /** Format: double */
-            tempo_ratio: number | null;
-            /** @example measured */
-            timing_source: string;
-            /** Format: int64 */
-            transpose_mode: number | null;
         };
         TierBAdherenceSection: {
             /** Format: double */
@@ -9999,12 +10130,6 @@ export interface components {
             /** Format: int64 */
             bytes: number;
             sha256: string;
-        };
-        TierBDiction: {
-            overall: components["schemas"]["TierBDictionOverall"];
-            /** @description At most 30, in song order */
-            sections: components["schemas"]["TierBSection"][];
-            worst_section: components["schemas"]["TierBWorstSection"];
         };
         TierBDictionOverall: {
             /**
@@ -10037,14 +10162,20 @@ export interface components {
             /** Format: double */
             start_s: number;
         };
-        TierBModel: {
-            name: string;
-            sha256: string;
-        };
         TierBModels: {
-            asr: components["schemas"]["TierBASRModel"];
-            pitch: components["schemas"]["TierBModel"];
-            separator: components["schemas"]["TierBModel"];
+            asr: {
+                compute_type: string;
+                name: string;
+                sha256: string;
+            } | null;
+            pitch: {
+                name: string;
+                sha256: string;
+            } | null;
+            separator: {
+                name: string;
+                sha256: string;
+            } | null;
         };
         TierBResources: {
             device: string;
@@ -10087,11 +10218,6 @@ export interface components {
             total_s: number;
             /** Format: double */
             transcribe_s: number;
-        };
-        TierBWorstSection: {
-            /** Format: double */
-            cer: number;
-            label: string;
         };
         TimeRange: {
             max: string | null;
@@ -10603,7 +10729,7 @@ export interface components {
             next_cursor: string | null;
         };
         TransformParamCap: {
-            default?: Record<string, never> | null;
+            default?: unknown;
             enum?: string[];
             /** Format: double */
             max?: number | null;

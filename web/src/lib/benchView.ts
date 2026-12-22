@@ -4,7 +4,7 @@ import type { components } from "../api/schema";
 
 export type Bench = components["schemas"]["Bench"];
 export type Critic = components["schemas"]["Critic"];
-export type Score = components["schemas"]["Score"];
+export type Score = NonNullable<components["schemas"]["Scores"]["ratings"]>;
 export type Rule = components["schemas"]["Rule"];
 
 const STATE: Record<string, string> = { trusted: "Trusted", contrary: "Contrary", unknown: "Unknown", insufficient: "Not enough pairs" };
@@ -42,21 +42,18 @@ export interface ScoreRow {
 
 const KEYS: [ScoreRow["key"], string][] = [["ratings", "Your stars"], ["duels", "Your duels"], ["lines", "Sung lines"]];
 
-/**
- * The scores a critic actually has pairs for. The wire sends null for a reference the critic is not compared on (a metric
- * critic has no `lines`), though the generated type does not say so, so each is read as nullable.
- */
+/** The scores a critic actually has pairs for; null is a reference the critic is not compared on (a metric critic has no `lines`). */
 export function scoreRows(c: Critic): ScoreRow[] {
   const rows: ScoreRow[] = [];
   for (const [key, label] of KEYS) {
-    const score = c.scores[key] as Score | null | undefined;
+    const score = c.scores[key];
     if (score && score.pairs > 0) rows.push({ key, label, score });
   }
   return rows;
 }
 
-/** A duel critic's slot bias is null for every other critic (see scoreRows on the generated type). */
-export const isSlotBiased = (c: Critic): boolean => (c.slot_bias as Critic["slot_bias"] | null)?.biased === true;
+/** The slot bias belongs to a duel critic; it is null for every other critic. */
+export const isSlotBiased = (c: Critic): boolean => c.slot_bias?.biased === true;
 
 export function ariaFor(label: string, s: Score): string {
   return `${label}: agrees on ${s.agree} of ${s.pairs} pairs, ${percent(s.rate)} (95% interval ${percent(s.lo)} to ${percent(s.hi)}), ${stateText(s.state)}`;
