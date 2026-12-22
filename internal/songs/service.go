@@ -58,7 +58,16 @@ func scanSong(r scanner) (Song, error) {
 
 // Get reads one Song row (retired Songs included); an unknown id is 404 NOT_FOUND.
 func (s *Service) Get(ctx context.Context, id string) (Song, error) {
-	song, err := scanSong(s.st.R.QueryRowContext(ctx, `SELECT `+songCols+` FROM songs WHERE id = ?`, id))
+	return songOrNotFound(s.st.R.QueryRowContext(ctx, `SELECT `+songCols+` FROM songs WHERE id = ?`, id), id)
+}
+
+// GetTx is Get inside the caller's transaction, for a view that reads the row and what derives from it in one snapshot.
+func (s *Service) GetTx(ctx context.Context, tx *sql.Tx, id string) (Song, error) {
+	return songOrNotFound(tx.QueryRowContext(ctx, `SELECT `+songCols+` FROM songs WHERE id = ?`, id), id)
+}
+
+func songOrNotFound(row *sql.Row, id string) (Song, error) {
+	song, err := scanSong(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Song{}, NotFound(id)
 	}

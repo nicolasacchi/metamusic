@@ -27,49 +27,12 @@ type LibrarySections struct {
 
 // ForTrack builds the song, muse and sounds sections of one take (C98). A take without a Song gives three nils, not an error.
 func (s *Service) ForTrack(ctx context.Context, trackID string) (LibrarySections, error) {
-	var songID string
-	err := s.st.R.QueryRowContext(ctx, `SELECT song_id FROM take_songs WHERE track_id = ?`, trackID).Scan(&songID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return LibrarySections{}, nil
-	}
-	if err != nil {
-		return LibrarySections{}, fmt.Errorf("songview: context: %w", err)
-	}
-	row, err := s.songs.Get(ctx, songID)
+	out, museID, err := s.trackSnapshot(ctx, trackID)
 	if err != nil {
 		return LibrarySections{}, err
 	}
-	core := SongCore{ID: row.ID}
-	if err := s.state(ctx, &core); err != nil {
-		return LibrarySections{}, err
-	}
-	v := View{Sounds: SoundsBlock{Facets: map[string][]FacetEntry{}}}
-	var out LibrarySections
-	pick, err := s.pick(ctx, songID)
-	if err != nil {
-		return LibrarySections{}, err
-	}
-	var takes int
-	if err := s.st.R.QueryRow(`SELECT COUNT(*) FROM take_songs WHERE song_id = ?`, songID).Scan(&takes); err != nil {
-		return LibrarySections{}, err
-	}
-	var pickM map[string]any
-	if pick != nil && pick.TakeID != nil {
-		pickM = map[string]any{"take_id": *pick.TakeID, "source": string(pick.Source), "is_this": *pick.TakeID == trackID}
-	}
-	var pending, open int
-	if err := s.st.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provenance_dirty d WHERE d.kind = 'track' AND d.id IN (SELECT track_id FROM take_songs WHERE song_id = ?)),
-		(SELECT COUNT(*) FROM pick_proposals WHERE song_id = ? AND state = 'open')`, songID, songID).Scan(&pending, &open); err != nil {
-		return LibrarySections{}, err
-	}
-	sib, err := s.siblings(ctx, songID, trackID, pick)
-	if err != nil {
-		return LibrarySections{}, err
-	}
-	out.Song = map[string]any{"id": row.ID, "title": row.Title, "angle": row.Angle, "state": string(core.State), "takes": takes,
-		"pick": pickM, "open_proposals": open, "pending": pending == 1, "siblings": sib}
-	if row.MuseID != nil {
-		m, err := s.muses.Get(ctx, *row.MuseID)
+	if museID != nil {
+		m, err := s.muses.Get(ctx, *museID)
 		if err != nil {
 			return LibrarySections{}, err
 		}
@@ -83,8 +46,59 @@ func (s *Service) ForTrack(ctx context.Context, trackID string) (LibrarySections
 		}
 		out.Muse = map[string]any{"id": m.ID, "kind": m.Kind, "title": m.Title, "artist": m.Artist, "brief": brief}
 	}
-	if err := s.soundsBlock(ctx, &v, songID); err != nil {
-		return LibrarySections{}, err
+	return out, nil
+}
+
+// trackSnapshot builds the song and sounds sections in one read transaction (see snapshot) and returns the Song's Muse id.
+func (s *Service) trackSnapshot(ctx context.Context, trackID string) (LibrarySections, *string, error) {
+	tx, err := s.st.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return LibrarySections{}, nil, fmt.Errorf("songview: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only: nothing to roll back
+	var songID string
+	err = tx.QueryRowContext(ctx, `SELECT song_id FROM take_songs WHERE track_id = ?`, trackID).Scan(&songID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LibrarySections{}, nil, nil
+	}
+	if err != nil {
+		return LibrarySections{}, nil, fmt.Errorf("songview: context: %w", err)
+	}
+	row, err := s.songs.GetTx(ctx, tx, songID)
+	if err != nil {
+		return LibrarySections{}, nil, err
+	}
+	core := SongCore{ID: row.ID}
+	if err := s.state(ctx, tx, &core); err != nil {
+		return LibrarySections{}, nil, err
+	}
+	v := View{Sounds: SoundsBlock{Facets: map[string][]FacetEntry{}}}
+	var out LibrarySections
+	pick, err := s.pick(ctx, tx, songID)
+	if err != nil {
+		return LibrarySections{}, nil, err
+	}
+	var takes int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM take_songs WHERE song_id = ?`, songID).Scan(&takes); err != nil {
+		return LibrarySections{}, nil, err
+	}
+	var pickM map[string]any
+	if pick != nil && pick.TakeID != nil {
+		pickM = map[string]any{"take_id": *pick.TakeID, "source": string(pick.Source), "is_this": *pick.TakeID == trackID}
+	}
+	var pending, open int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provenance_dirty d WHERE d.kind = 'track' AND d.id IN (SELECT track_id FROM take_songs WHERE song_id = ?)),
+		(SELECT COUNT(*) FROM pick_proposals WHERE song_id = ? AND state = 'open')`, songID, songID).Scan(&pending, &open); err != nil {
+		return LibrarySections{}, nil, err
+	}
+	sib, err := s.siblings(ctx, tx, songID, trackID, pick)
+	if err != nil {
+		return LibrarySections{}, nil, err
+	}
+	out.Song = map[string]any{"id": row.ID, "title": row.Title, "angle": row.Angle, "state": string(core.State), "takes": takes,
+		"pick": pickM, "open_proposals": open, "pending": pending == 1, "siblings": sib}
+	if err := s.soundsBlock(ctx, tx, &v, songID); err != nil {
+		return LibrarySections{}, nil, err
 	}
 	facets := map[string]any{}
 	for f, es := range v.Sounds.Facets {
@@ -99,12 +113,12 @@ func (s *Service) ForTrack(ctx context.Context, trackID string) (LibrarySections
 		tempo = map[string]any{"requested_bpm": t.RequestedBPM, "measured_bpm": t.MeasuredBPM, "mismatch": t.Mismatch, "octave": t.Octave}
 	}
 	out.Sounds = map[string]any{"taxonomy_version": v.Sounds.TaxonomyVersion, "facets": facets, "tempo": tempo}
-	return out, nil
+	return out, row.MuseID, nil
 }
 
 // siblings lists the other takes of the Song, newest first (by parsed instant), at most MaxSiblings.
-func (s *Service) siblings(ctx context.Context, songID, trackID string, pick *picks.PickView) ([]map[string]any, error) {
-	trs, err := s.takeRows(ctx, songID)
+func (s *Service) siblings(ctx context.Context, tx *sql.Tx, songID, trackID string, pick *picks.PickView) ([]map[string]any, error) {
+	trs, err := s.takeRows(ctx, tx, songID)
 	if err != nil {
 		return nil, err
 	}

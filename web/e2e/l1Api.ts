@@ -3,6 +3,7 @@
 // or a Pick another spec changes. Songs are derived by the Reconciler a moment after their draft or track exists,
 // hence the polling helpers. Nothing here deletes: drafts are archived when a spec is done with them.
 import type { APIRequestContext } from "@playwright/test";
+import type { components } from "../src/api/schema";
 import { apiJSON, uniq } from "./helpers";
 import { allTerminal, assertOnlyDuplicateFailures, createHuman, estimate, first, newSeedChildren, pollBatch, recipe } from "./m3Api";
 
@@ -22,14 +23,16 @@ export interface SongList {
   next_cursor: string | null;
   total: number;
 }
-export interface SongDetail {
-  song: { id: string; revision: number; title: string };
-  takes: { id: string; title: string; is_pick: boolean; pinned: boolean }[];
-  takes_total: number;
-  pending: boolean;
-  pick: { take_id: string | null; source: string; pinned_take_id: string | null; pending: boolean };
-  proposals: { id: string; take_id: string; state: string }[];
-}
+type Schemas = components["schemas"];
+/**
+ * get_song as these specs (the Owner) read it. `pick` is null while the Song has no Pick: a draft Song, a Song of discarded
+ * takes only, a retired Song, and a new take until the Reconciler's second step (`pending` is true meanwhile). The
+ * generated type leaves that null out, hence the `| null` here.
+ */
+export type SongDetail = Pick<Schemas["SongView"], "song" | "takes" | "takes_total" | "pending"> & {
+  pick: Schemas["PickView"] | null;
+  proposals: Schemas["PickProposal"][];
+};
 export interface MuseOut {
   id: string;
   title: string;
@@ -80,10 +83,11 @@ export async function waitTakes(request: APIRequestContext, songId: string, n: n
   let last: SongDetail | undefined;
   while (Date.now() < deadline) {
     last = await getSong(request, songId);
-    if (last.takes_total >= n && !last.pending && !last.pick.pending && last.pick.take_id !== null && last.takes.some((t) => t.is_pick)) return last;
+    const settled = !last.pending && last.pick !== null && last.pick.take_id !== null;
+    if (settled && last.takes_total >= n && last.takes.some((t) => t.is_pick)) return last;
     await new Promise((r) => setTimeout(r, 300));
   }
-  throw new Error(`Song ${songId} did not reach ${n} takes with a Pick (has ${last?.takes_total})`);
+  throw new Error(`Song ${songId} did not reach ${n} takes with a Pick (has ${last?.takes_total}, pick ${last?.pick?.take_id ?? "none"}, pending ${last?.pending})`);
 }
 
 export interface DraftSong {
