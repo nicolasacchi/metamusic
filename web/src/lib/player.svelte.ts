@@ -777,12 +777,17 @@ export class Player {
   seek(s: number) {
     const el = this.el;
     if (!el || !Number.isFinite(s)) return;
-    const max = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
+    // Until the current track's own source is applied, the element holds nothing or the previous track.
+    const applied = this.appliedTrack === this.state.trackId;
+    const max = applied && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
     const t = Math.min(Math.max(0, s), max);
+    // The next loadedmetadata applies pendingSeek: the newest position must win over a restored or a recovery one.
+    if (!applied || el.readyState < 1 || this.pendingSeek !== null) this.pendingSeek = t;
+    if (this.state.restored !== null) this.state.restored = t;
     this.unrecovered = null; // a deliberate move: the clock estimate of prematureEnd no longer holds
     this.crate?.jumped();
     this.goodPos = { id: this.state.trackId, t };
-    el.currentTime = t;
+    if (applied) el.currentTime = t;
     this.state.current = t;
   }
 
@@ -1296,9 +1301,8 @@ export class Player {
     if (this.appliedTrack === id) this.unrecovered = null;
     // The unlock load() in begin() re-reads the previous track's source; its metadata is not ours.
     if (el && this.pendingSeek != null && this.appliedTrack === id) {
-      const t = this.pendingSeek;
+      this.seek(this.pendingSeek);
       this.pendingSeek = null;
-      this.seek(t);
     }
   }
 
@@ -1460,13 +1464,13 @@ export class Player {
       this.deps.local?.markSuspect(id);
       this.cache.delete(id);
       const epoch = this.epoch;
+      this.pendingSeek = at; // before the wait (0 too): a seek made meanwhile replaces it
       void this.links(id, true).then((l) => {
         if (epoch !== this.epoch) return;
         if (!l) {
           this.state.error = "Could not load media links";
           return;
         }
-        this.pendingSeek = at > 0 ? at : null;
         this.autoplay = resume;
         this.apply(l);
       });
@@ -1486,13 +1490,13 @@ export class Player {
       this.reminted.add(id);
       this.cache.delete(id);
       const epoch = this.epoch;
+      this.pendingSeek = at; // before the wait (0 too): a seek made meanwhile replaces it
       void this.links(id, true).then((l) => {
         if (epoch !== this.epoch) return;
         if (!l) {
           this.state.error = "Could not refresh media links";
           return;
         }
-        this.pendingSeek = at > 0 ? at : null;
         this.autoplay = resume;
         this.apply(l);
       });

@@ -94,7 +94,9 @@ test("the karaoke view lists the lines with their class, and marks are kept and 
 // invented, timed Italian lines to watch the playhead in a real browser; the marks and the rest above are the server's own.
 // The lines must lie inside the take: a tap on a line at or past its end plays nothing, the take is over at once and the button says
 // "Play" again. The takes of ownTracks do not give that (the first one of the Pixel 7 pair is the 2 s take of --short-audio), so
-// every project uses the 9 s one, and the last line has no end so that a slow run still finds a line at the playhead.
+// every project uses the 9 s one, and the tapped last line has no end so that a slow run still finds the playhead in it. (Today's
+// server sets start and end together, internal/diction/lines.go; the schema allows a line without an end.) Playback from 0 would
+// need 4 s to reach that line: the 3 s timeouts tell it from playback that starts there.
 test("a tap on a timed line plays from it, the line and the word at the playhead are highlighted", async ({ page, request }) => {
   const errors = watchConsole(page);
   const mine = await trackByTitle(request, "Syn song 05");
@@ -129,11 +131,13 @@ test("a tap on a timed line plays from it, the line and the word at the playhead
   const karaoke = page.getByTestId("karaoke");
   await expect(karaoke.getByTestId("karaoke-line")).toHaveCount(3);
   await expect(karaoke.locator('[data-active="true"]')).toHaveCount(0); // not the playing take: no highlight
-  await karaoke.getByTestId("karaoke-line").nth(1).locator("button.text").click();
+  const tapped = karaoke.getByTestId("karaoke-line").nth(2);
+  await tapped.locator("button.text").click();
   await expect(page.getByTestId("track-play")).toHaveText("Pause");
-  await expect.poll(() => audioTime(page)).toBeGreaterThanOrEqual(1.9);
+  await expect(tapped).toHaveAttribute("data-active", "true", { timeout: 3000 });
+  await expect.poll(() => audioTime(page), { timeout: 3000 }).toBeGreaterThanOrEqual(3.9);
   await expect(karaoke.locator('[data-active="true"]')).toHaveCount(1);
-  await expect(karaoke.locator(".w.now")).toHaveCount(1);
+  await expect(tapped.locator(".w.now")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 

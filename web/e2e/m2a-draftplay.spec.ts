@@ -19,14 +19,15 @@ const audio = (page: Page) =>
 
 async function startPlayback(page: Page, trackId: string) {
   await page.goto(`/tracks/${trackId}`);
+  // the seed tracks are a few seconds long: loop the element, before it plays, so a slow run cannot end the track mid-spec
+  await page.getByTestId("player-footer").locator("audio").evaluate((a: HTMLAudioElement) => {
+    a.loop = true;
+  });
   await page.getByTestId("track-play").click();
   await expect.poll(async () => (await audio(page)).t, { timeout: 5000 }).toBeGreaterThan(0.2);
   const marker = uniq("doc");
-  // the seed tracks are a few seconds long: loop the element so a slow run cannot end the track mid-spec
   await page.evaluate((m) => {
     (window as unknown as { __mmMarker: string }).__mmMarker = m;
-    const a = document.querySelector("audio");
-    if (a) a.loop = true;
   }, marker);
   return { marker, id: (await audio(page)).id };
 }
