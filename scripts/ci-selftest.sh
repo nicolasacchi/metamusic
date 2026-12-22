@@ -58,21 +58,58 @@ chk "each e2e shard writes its served ops and the coverage job checks the union 
 chk "ci-go-test.sh runs the suites on tmpfs scratch (fsync-heavy)" 'grep -q "export TMPDIR=/dev/shm" "$root/scripts/ci-go-test.sh"'
 chk "shard weights file exists" 'test -f "$root/scripts/ci-shard-weights.txt"'
 go list ./... | sed "s|^$(go list -m)|.|" | sort >"$tmp/allpkgs"
-: >"$tmp/planned"
-for s in $(seq 1 "$n"); do "$root/scripts/ci-go-test.sh" plan "$s" "$n" >>"$tmp/planned"; done
-awk '{print $1}' "$tmp/planned" | sort -u >"$tmp/plannedpkgs"
-chk "sharding covers every package" 'diff "$tmp/allpkgs" "$tmp/plannedpkgs"'
-chk "no whole package or split part is planned twice" '[ -z "$(sort "$tmp/planned" | uniq -d)" ]'
-chk "a package is either whole or fully split, never both" 'awk "NF==1{w[\$1]=1} NF==2{s[\$1]=1} END{for(p in w) if(p in s) exit 1}" "$tmp/planned"'
-chk "every split package has all its parts planned" 'awk "NF==2{split(\$2,a,\"/\"); c[\$1]++; k[\$1]=a[2]} END{for(p in c) if(c[p]!=k[p]) exit 1}" "$tmp/planned"'
-for pk in $(awk 'NF==2{print $1}' "$tmp/planned" | sort -u); do
-  k=$(awk -v p="$pk" '$1==p{split($2,a,"/");print a[2];exit}' "$tmp/planned")
-  go test -list ".*" "$pk" | grep -E "^(Test|Example|Fuzz)[^[:space:]]*$" | sort >"$tmp/alltests"
-  : >"$tmp/parts"
-  for i in $(seq 0 $((k-1))); do "$root/scripts/ci-go-test.sh" tests "$pk" "$i" "$k" >>"$tmp/parts"; done
-  sort "$tmp/parts" >"$tmp/partsorted"
-  chk "split $pk: its $k test parts are every test exactly once" 'test -s "$tmp/alltests" && diff "$tmp/alltests" "$tmp/partsorted"'
-done
+plan_checks() { # <label> <shards> <MM_FULL_RACE>: the plan's union is the whole module once, a split package's parts its every test once
+  local label=$1 pn=$2 fr=$3 s pk k i
+  : >"$tmp/planned"
+  for s in $(seq 1 "$pn"); do MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" plan "$s" "$pn" >>"$tmp/planned"; done
+  awk '{print $1}' "$tmp/planned" | sort -u >"$tmp/plannedpkgs"
+  chk "$label: sharding covers every package" 'diff "$tmp/allpkgs" "$tmp/plannedpkgs"'
+  chk "$label: no whole package or split part is planned twice" '[ -z "$(sort "$tmp/planned" | uniq -d)" ]'
+  chk "$label: a package is either whole or fully split, never both" 'awk "NF==1{w[\$1]=1} NF==2{s[\$1]=1} END{for(p in w) if(p in s) exit 1}" "$tmp/planned"'
+  chk "$label: every split package has all its parts planned" 'awk "NF==2{split(\$2,a,\"/\"); c[\$1]++; k[\$1]=a[2]} END{for(p in c) if(c[p]!=k[p]) exit 1}" "$tmp/planned"'
+  for pk in $(awk 'NF==2{print $1}' "$tmp/planned" | sort -u); do
+    k=$(awk -v p="$pk" '$1==p{split($2,a,"/");print a[2];exit}' "$tmp/planned")
+    go test -list ".*" "$pk" | grep -E "^(Test|Example|Fuzz)[^[:space:]]*$" | sort >"$tmp/alltests"
+    MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" parts "$pk" "$k" >"$tmp/parts"
+    : >"$tmp/partsorted"
+    for i in $(seq 0 $((k-1))); do awk -v i="$i" '$1 == i {print $2}' "$tmp/parts" >>"$tmp/partsorted"; done
+    sort -o "$tmp/partsorted" "$tmp/partsorted"
+    chk "$label: split $pk: its $k test parts are every test exactly once" 'test -s "$tmp/alltests" && diff "$tmp/alltests" "$tmp/partsorted"'
+  done
+  chk "$label: tests <pkg> <i> <K> is part i of parts <pkg> <K>" '[ -n "$pk" ] && diff <(MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" tests "$pk" 0 "$k") <(awk "\$1 == 0 {print \$2}" "$tmp/parts")'
+}
+plan_checks "PR plan" "$n" 0
+
+# The nightly runs the same module with every package under -race (MM_FULL_RACE=1) and plans it from the "race" lines of the
+# weights and heavy-tests files: more parts for the packages that are too slow there, the same structural guarantees, every
+# part sized inside its timeout, and none of it visible to the PR plan.
+nn=$(grep -oE "ci-go-test.sh run .* [0-9]+ covdata" "$wf/nightly.yml" | awk '{print $(NF-1)}' | sort -u)
+chk "nightly.yml runs ci-go-test.sh with one shard count" '[ "$(grep -c . <<<"$nn")" = 1 ]'
+nx=$(grep -E "shard: \[" "$wf/nightly.yml" | grep -oE "[0-9]+" | sort -n | tr "\n" " ")
+chk "nightly matrix is shards 1..$nn" '[ "$nx" = "$(seq 1 "$nn" | tr "\n" " ")" ]'
+plan_checks "full-race plan" "$nn" 1
+wts="$root/scripts/ci-shard-weights.txt"; hvy="$root/scripts/ci-heavy-tests.txt"
+"$root/scripts/ci-go-test.sh" units >"$tmp/units"
+MM_FULL_RACE=1 "$root/scripts/ci-go-test.sh" units >"$tmp/runits"
+chk "the weights and heavy-tests files carry their full-race blocks (ci-weights-refresh.sh write drops them)" 'for f in "$wts" "$hvy"; do grep -q "^# BEGIN full-race lines" "$f" && grep -q "^# END full-race lines" "$f" && grep -q "^race " "$f" || exit 1; done'
+chk "every race line sets the package's weight and split in the full-race plan and leaves the PR plan alone" \
+  'awk "\$1 == \"race\" {print \$2, \$3, (\$4 ? \$4 : 1)}" "$wts" | while read -r pk w k; do
+     pr=$(awk -v p="$pk" "\$1 == p {print \$2, (\$3 ? \$3 : 1)}" "$wts"); pr=${pr:-3 1}
+     [ "$(awk -v p="$pk" "\$2 == p {s += \$1; c++} END {printf \"%.0f %d\", s, c}" "$tmp/runits")" = "$w $k" ] && [ "$(awk -v p="$pk" "\$2 == p {s += \$1; c++} END {printf \"%.0f %d\", s, c}" "$tmp/units")" = "$pr" ] || { echo "  $pk"; exit 1; }
+   done'
+chk "the nightly gives the giants more parts than the PR plan (internal/jobs, internal/acceptance)" 'for pk in ./internal/jobs ./internal/acceptance; do [ "$(awk -v p="$pk" "\$2 == p" "$tmp/runits" | wc -l)" -gt "$(awk -v p="$pk" "\$2 == p" "$tmp/units" | wc -l)" ] || exit 1; done'
+dt=$(grep -oE -- "-timeout [0-9]+m" "$root/scripts/ci-go-test.sh" | head -1 | grep -oE "[0-9]+")
+chk "no full-race unit is planned above two thirds of its timeout (${dt}m, or the one its pin gives)" \
+  'awk -v hf="$hvy" -v dt="$dt" "
+     BEGIN { while ((getline l < hf) > 0) { n = split(l, f, \" \"); if (f[1] == \"race\" && n == 6) { c[f[2]]++; tp[f[2], c[f[2]]] = f[5]; tt[f[2], c[f[2]]] = f[6] + 0 } } }
+     { lim = dt; if (NF == 3) { split(\$3, a, \"/\"); for (j = 1; j <= c[\$2]; j++) if (tp[\$2, j] % a[2] == a[1]) lim = tt[\$2, j] }
+       if (3 * \$1 > 2 * lim * 60) { print \"  \" \$0; bad = 1 } }
+     END { exit bad }" "$tmp/runits"'
+jt=$(awk '/^  go-full-race:/{f=1;next} /^  [a-z]/{f=0} f && /timeout-minutes:/{print $2}' "$wf/nightly.yml")
+chk "a pin raises a timeout only as <N>m, for a part with no other pinned test, and the nightly job allows twice that" \
+  'awk "\$1 == \"race\" && NF >= 6 {print \$2, \$3, \$5, \$6}" "$hvy" | while read -r pk t part to; do
+     [[ "$to" =~ ^[0-9]+m$ ]] && [ "$(awk -v p="$pk" -v q="$part" "\$1 == \"race\" && \$2 == p && \$5 == q" "$hvy" | wc -l)" = 1 ] && [ "$jt" -ge $((2 * ${to%m})) ] || { echo "  $pk $t"; exit 1; }
+   done'
 chk "root .dockerignore excludes worker/ and runpod*.env" 'grep -qx "worker/" "$root/.dockerignore" && grep -qx "\*\*/runpod\*.env" "$root/.dockerignore"'
 chk "deploy/worker-image.digest exists" 'test -f "$root/deploy/worker-image.digest"'
 chk "Makefile has worker, contract, canary targets" 'grep -Eq "^worker:" "$root/Makefile" && grep -Eq "^contract:" "$root/Makefile" && grep -Eq "^canary:" "$root/Makefile"'
