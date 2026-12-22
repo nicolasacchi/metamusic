@@ -159,6 +159,17 @@ describe("queue semantics", () => {
     expect(p.state.endOfQueue).toBe(false);
   });
 
+  test("a seek after the end of the queue is where the next play starts", async () => {
+    const { p, el } = await playing(["a"]);
+    el.currentTime = 100;
+    el.emit("ended");
+    p.seek(30);
+    expect(p.state.endOfQueue).toBe(false);
+    p.resume();
+    expect(el.currentTime).toBe(30);
+    expect(p.state.current).toBe(30);
+  });
+
   test("play next inserts right after the current track and is played first", async () => {
     const { p, el, flush } = await playing(["a", "b", "c"]);
     p.playNext("z");
