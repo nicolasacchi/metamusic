@@ -153,6 +153,22 @@ describe("a media error on a local source", () => {
     });
   }
 
+  test("a seek while the signed link is minted wins over the position of the error", async () => {
+    const { p, el, flush } = setup({ locals: { a: loc("a") } });
+    p.play("a", ["a"]);
+    await flush();
+    el.readyState = 1;
+    el.duration = 300;
+    el.dispatchEvent(new Event("loadedmetadata"));
+    el.currentTime = 42;
+    el.fail(2);
+    p.seek(120);
+    await flush();
+    el.currentTime = 0;
+    el.dispatchEvent(new Event("loadedmetadata"));
+    expect(el.currentTime).toBe(120);
+  });
+
   test("the suspect file is not retried on the same page life", async () => {
     const { p, el, calls, flush } = setup({ locals: { a: loc("a") } });
     p.play("a", ["a"]);
