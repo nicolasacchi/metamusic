@@ -1,11 +1,15 @@
 // View-model helpers for the Song and Muse pages (C100.3, C100.4, C100.6). Pure; no network.
 import type { components } from "../api/schema";
 import type { Chip } from "./boardView";
+import { POLL_MS } from "./jobState";
 
 type S = components["schemas"];
 
 export const PENDING_REFETCH_MS = 1500;
-export const MAX_PENDING_REFETCH = 3;
+/** Refetches at the quick pace (most settles end within a pass or two); later ones follow at the pace of the Jobs page. */
+export const FAST_PENDING_REFETCH = 3;
+/** About 15 minutes in all, like the tape poll: a stuck queue is not followed for ever. */
+export const MAX_PENDING_REFETCH = 180;
 
 export interface TakeLike {
   id: string;
@@ -36,9 +40,10 @@ export function selectForDuel(selected: readonly string[], id: string): string[]
   return [...selected, id].slice(-2);
 }
 
-/** Delay before the next get_song refetch, or null when the page should stop (not pending, or three tries used). */
-export function pendingDelay(pending: boolean, attempts: number): number | null {
-  return pending && attempts < MAX_PENDING_REFETCH ? PENDING_REFETCH_MS : null;
+/** Delay before the next refetch of a pending view, or null when the page should stop (not pending, or `limit` tries used). */
+export function pendingDelay(pending: boolean, attempts: number, limit = MAX_PENDING_REFETCH): number | null {
+  if (!pending || attempts >= limit) return null;
+  return attempts < FAST_PENDING_REFETCH ? PENDING_REFETCH_MS : POLL_MS;
 }
 
 /** A discarded take cannot be pinned; a pinned take can always be unpinned (D-L1-38 keeps ineligible pins). */

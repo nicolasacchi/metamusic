@@ -9,7 +9,7 @@
   import { STRATEGIES, strategyFromSearch, strategyLabel, sequenceSpec, type Spec } from "../lib/sequenceView";
   import { canEdit, canPublish, createReadyOnce, moveOp, recordWarningRows, reorderOp, slotModels, type SlotOp, type Viewer } from "../lib/recordView";
   import { routeReady } from "../lib/scrollRestore";
-  import { pendingDelay } from "../lib/songView";
+  import { FAST_PENDING_REFETCH, pendingDelay } from "../lib/songView";
   import { fmt } from "../lib/time";
   import { fetchViewer } from "../lib/viewer";
   import ChangeLog from "../lib/components/ChangeLog.svelte";
@@ -93,11 +93,11 @@
     void load();
   });
 
-  // The changelog may lag by one sync pass: refetch after 1.5 s, at most three times.
+  // The changelog may lag by one sync pass: refetch after 1.5 s, at most three times (a refetch drops the older changes shown).
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   function schedulePending(v: View) {
     clearTimeout(pendingTimer);
-    const wait = pendingDelay(v.pending, attempts);
+    const wait = pendingDelay(v.pending, attempts, FAST_PENDING_REFETCH);
     if (wait === null) {
       if (!v.pending) attempts = 0;
       return;

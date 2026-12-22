@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  MAX_PENDING_REFETCH,
+  FAST_PENDING_REFETCH,
   PENDING_REFETCH_MS,
   acceptProposalRequest,
   dismissProposalRequest,
@@ -47,13 +47,36 @@ describe("selectForDuel", () => {
 });
 
 describe("pendingDelay", () => {
-  test("1.5 s, at most three refetches, only while pending", () => {
-    expect(PENDING_REFETCH_MS).toBe(1500);
-    expect(MAX_PENDING_REFETCH).toBe(3);
-    expect(pendingDelay(true, 0)).toBe(1500);
-    expect(pendingDelay(true, 2)).toBe(1500);
-    expect(pendingDelay(true, 3)).toBeNull();
-    expect(pendingDelay(false, 0)).toBeNull();
+  /** When each refetch of a page starts, in ms, if the server answers `pending` until `settledAt`. */
+  function refetches(settledAt: number, limit?: number): number[] {
+    const at: number[] = [];
+    let now = 0;
+    for (;;) {
+      const wait = pendingDelay(now < settledAt, at.length, limit);
+      if (wait === null) return at;
+      now += wait;
+      at.push(now);
+    }
+  }
+
+  test("a page that is not pending is not refetched", () => {
+    expect(refetches(0)).toEqual([]);
+  });
+  test("a quick settle is seen within 1.5 s", () => {
+    expect(refetches(1000)).toEqual([1500]);
+    expect(refetches(4000)).toEqual([1500, 3000, 4500]);
+  });
+  test("a slow settle is followed to its end, 5 s apart", () => {
+    expect(refetches(12_000)).toEqual([1500, 3000, 4500, 9500, 14_500]);
+    expect(refetches(5 * 60_000).at(-1)).toBeGreaterThanOrEqual(5 * 60_000);
+  });
+  test("a stuck queue is given up after about 15 minutes", () => {
+    const end = refetches(Infinity).at(-1) ?? 0;
+    expect(end).toBeGreaterThan(14 * 60_000);
+    expect(end).toBeLessThanOrEqual(15 * 60_000);
+  });
+  test("a page can stop after the quick refetches", () => {
+    expect(refetches(Infinity, FAST_PENDING_REFETCH)).toEqual([1500, 3000, 4500]);
   });
 });
 
