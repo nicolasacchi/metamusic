@@ -86,7 +86,7 @@ type DictionLines struct {
 	Lang        string        `json:"lang"`
 	Thresholds  Thresholds    `json:"thresholds"`
 	Lines       []DictionLine `json:"lines" nullable:"false"`
-	LexiconHits []LexiconHit  `json:"lexicon_hits" nullable:"false" doc:"At most 10, most mangled first; on the first page only"`
+	LexiconHits []LexiconHit  `json:"lexicon_hits" doc:"At most 10, most mangled first; on the first page only, null when the take has none"`
 	Truncated   bool          `json:"truncated" doc:"True when next_cursor continues the list"`
 	NextCursor  *string       `json:"next_cursor"`
 }

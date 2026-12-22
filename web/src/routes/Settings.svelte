@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from "../api/client";
+  import { session } from "../api/session";
   import { can, me } from "../lib/me.svelte";
   import type { components } from "../api/schema";
   import { getDevice, type DeviceProfile } from "../lib/device.svelte";
@@ -88,7 +89,7 @@
     if (unpairing) return;
     unpairing = true;
     try {
-      if (!(await unpairBrowser(api, (u) => location.assign(u)))) pushToast("Could not unpair this browser");
+      if (!(await unpairBrowser(api, session, (u) => location.assign(u)))) pushToast("Could not unpair this browser");
     } catch {
       pushToast("Could not unpair this browser");
     } finally {

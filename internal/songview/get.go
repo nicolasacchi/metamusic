@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/nicolasacchi/metamusic/internal/auth"
-	"github.com/nicolasacchi/metamusic/internal/ladder"
 	"github.com/nicolasacchi/metamusic/internal/picks"
 	"github.com/nicolasacchi/metamusic/internal/problem"
 	"github.com/nicolasacchi/metamusic/internal/songs"
@@ -33,13 +32,13 @@ func notFound(id string, pending bool) error {
 // resolve maps the id of a Get call to a Song id (C90.6): a Song id as is, a draft id to its live Song (else the
 // Song that owns its fulfilling root), a take id through the take mapping. An unknown id is 404; details.pending
 // says the draft or take exists but its provenance key is still queued.
-func (s *Service) resolve(ctx context.Context, by, id string) (string, error) {
+func resolve(ctx context.Context, tx *sql.Tx, by, id string) (string, error) {
 	var out sql.NullString
 	switch by {
 	case "", "song":
 		return id, nil
 	case "draft":
-		err := s.st.R.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM songs WHERE draft_id = ? AND retired_at IS NULL),
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM songs WHERE draft_id = ? AND retired_at IS NULL),
 			(SELECT r.song_id FROM recipe_drafts d JOIN tracks t ON t.id = d.fulfilled_by_track_id JOIN song_roots r ON r.root_track_id = t.root_track_id WHERE d.id = ?))`, id, id).Scan(&out)
 		if err != nil {
 			return "", err
@@ -47,25 +46,25 @@ func (s *Service) resolve(ctx context.Context, by, id string) (string, error) {
 		if out.Valid {
 			return out.String, nil
 		}
-		return "", notFound(id, s.keyQueued(ctx, "recipe_drafts", "draft", id))
+		return "", notFound(id, keyQueued(ctx, tx, "recipe_drafts", "draft", id))
 	case "track":
-		err := s.st.R.QueryRowContext(ctx, `SELECT ts.song_id FROM take_songs ts JOIN tracks t ON t.id = ts.track_id WHERE ts.track_id = ?`+view.FromContext(ctx).NotDiscarded("t"), id).Scan(&out)
+		err := tx.QueryRowContext(ctx, `SELECT ts.song_id FROM take_songs ts JOIN tracks t ON t.id = ts.track_id WHERE ts.track_id = ?`+view.FromContext(ctx).NotDiscarded("t"), id).Scan(&out)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
 		if out.Valid {
 			return out.String, nil
 		}
-		return "", notFound(id, s.keyQueued(ctx, "tracks", "track", id))
+		return "", notFound(id, keyQueued(ctx, tx, "tracks", "track", id))
 	}
 	return "", problem.E(http.StatusUnprocessableEntity, "VALIDATION_FAILED", "by must be song, draft or track", map[string]any{"field": "by"})
 }
 
 // keyQueued reports whether the entity exists and its provenance key is queued (the answer is "retry after a pass").
-func (s *Service) keyQueued(ctx context.Context, table, kind, id string) bool {
+func keyQueued(ctx context.Context, tx *sql.Tx, table, kind, id string) bool {
 	var n int
 	q := `SELECT EXISTS(SELECT 1 FROM ` + table + ` WHERE id = ?) AND EXISTS(SELECT 1 FROM provenance_dirty WHERE kind = ? AND id = ?)`
-	if err := s.st.R.QueryRowContext(ctx, q, id, kind, id).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, q, id, kind, id).Scan(&n); err != nil {
 		return false
 	}
 	return n == 1
@@ -85,12 +84,12 @@ func usd(m int64) string {
 }
 
 // jobCostUSD is library.JobCost's display rule (reconciled, else provisional, else estimate) as a dollar string.
-func (s *Service) jobCostUSD(ctx context.Context, jobID string) (*string, error) {
+func (s *Service) jobCostUSD(ctx context.Context, tx *sql.Tx, jobID string) (*string, error) {
 	var expected, execSettled, rows, overhead int64
 	var state string
 	var takes int
 	var reconciled bool
-	err := s.st.R.QueryRowContext(ctx, `SELECT j.expected_micro_usd, j.state, b.n_takes, b.reconciled_at IS NOT NULL,
+	err := tx.QueryRowContext(ctx, `SELECT j.expected_micro_usd, j.state, b.n_takes, b.reconciled_at IS NOT NULL,
 		(SELECT COALESCE(SUM(micro_usd), 0) FROM ledger WHERE job_id = j.id AND kind = 'settle'),
 		(SELECT COUNT(*) FROM ledger WHERE job_id = j.id AND kind = 'settle'),
 		(SELECT COALESCE(SUM(micro_usd), 0) FROM ledger WHERE batch_id = b.id AND kind = 'settle' AND reason = 'overhead')
@@ -140,29 +139,67 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id string, o GetOpt
 	}
 	events = min(events, 50)
 
-	songID, err := s.resolve(ctx, o.By, id)
+	v, museID, err := s.snapshot(ctx, o.By, id, takeLimit, events)
 	if err != nil {
 		return View{}, err
 	}
-	row, err := s.songs.Get(ctx, songID)
+	// The collaborators read through connections of their own, so they run after the snapshot is released.
+	if museID != nil {
+		if r, ok, err := s.muses.Ref(ctx, *museID); err != nil {
+			return View{}, err
+		} else if ok {
+			v.Muse = &r
+		}
+	}
+	if v.Song.Retired {
+		return v, nil
+	}
+	if err := s.judgeTakes(ctx, v.Takes); err != nil {
+		return View{}, err
+	}
+	if s.curation != nil {
+		if v.Records, err = s.curation.RecordsOf(ctx, v.Song.ID, MaxCurationRefs); err != nil {
+			return View{}, fmt.Errorf("songview: records: %w", err)
+		}
+		if v.Crates, err = s.curation.CratesOf(ctx, v.Song.ID, MaxCurationRefs); err != nil {
+			return View{}, fmt.Errorf("songview: crates: %w", err)
+		}
+	}
+	return v, nil
+}
+
+// snapshot reads everything the Reconciler derives, from the Song the asked id maps to up to whether work is still queued
+// for it, in one read transaction. In separate reads a settle that commits in between yields an answer that is neither the
+// state before nor the one after it: no Pick (or no Song) yet, but nothing pending either, which tells the reader not to
+// ask again. The Song's Muse id is returned beside the View.
+func (s *Service) snapshot(ctx context.Context, by, id string, takeLimit, events int) (View, *string, error) {
+	tx, err := s.st.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return View{}, nil, fmt.Errorf("songview: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only: nothing to roll back
+	songID, err := resolve(ctx, tx, by, id)
+	if err != nil {
+		return View{}, nil, err
+	}
+	row, err := s.songs.GetTx(ctx, tx, songID)
 	if err != nil {
 		var pe *problem.Error
 		if errors.As(err, &pe) && pe.Code == "NOT_FOUND" {
-			return View{}, notFound(id, false)
+			return View{}, nil, notFound(id, false)
 		}
-		return View{}, err
+		return View{}, nil, err
 	}
-	hide := view.FromContext(ctx).HideDiscarded
-	if hide { // a Song that exists only through discarded takes is not there for this viewer (C308.2)
+	if view.FromContext(ctx).HideDiscarded { // a Song that exists only through discarded takes is not there for this viewer (C308.2)
 		var gone bool
-		if err := s.st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM take_songs WHERE song_id = ?)
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM take_songs WHERE song_id = ?)
 			AND NOT EXISTS (SELECT 1 FROM take_songs ts JOIN tracks t ON t.id = ts.track_id WHERE ts.song_id = ? AND t.status <> 'discarded')`, row.ID, row.ID).Scan(&gone); err != nil {
-			return View{}, err
+			return View{}, nil, err
 		}
 		if gone {
-			return View{}, notFound(id, false)
+			return View{}, nil, notFound(id, false)
 		}
-		if row.RootTrackID != nil && s.takeHidden(ctx, *row.RootTrackID) { // the primary root names a discarded take
+		if row.RootTrackID != nil && takeHidden(ctx, tx, *row.RootTrackID) { // the primary root names a discarded take
 			row.RootTrackID = nil
 		}
 	}
@@ -172,41 +209,60 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id string, o GetOpt
 		Retired: row.RetiredAt != nil, RetiredInto: row.RetiredInto, RootTrackIDs: []string{},
 	}, Takes: []TakeCard{}, Proposals: []picks.Proposal{}, Events: []picks.PickEvent{}, Sessions: []SessionRef{},
 		Sounds: SoundsBlock{Facets: map[string][]FacetEntry{}, Unmapped: []string{}}}
-	if err := s.state(ctx, &v.Song); err != nil {
-		return View{}, err
-	}
-	if row.MuseID != nil {
-		if r, ok, err := s.muses.Ref(ctx, *row.MuseID); err != nil {
-			return View{}, err
-		} else if ok {
-			v.Muse = &r
-		}
+	if err := s.state(ctx, tx, &v.Song); err != nil {
+		return View{}, nil, err
 	}
 	if row.RetiredAt != nil {
-		return v, nil
+		return v, row.MuseID, nil
 	}
-	if err := s.fill(ctx, &v, row, takeLimit, events); err != nil {
-		return View{}, err
+	if err := s.fill(ctx, tx, &v, row, takeLimit, events); err != nil {
+		return View{}, nil, err
 	}
-	if v.Features, err = s.featuresBlock(ctx, row.ID, v.Pending); err != nil {
-		return View{}, err
+	if v.Features, err = s.featuresBlock(ctx, tx, row.ID, v.Pending); err != nil {
+		return View{}, nil, err
 	}
-	if s.curation != nil {
-		if v.Records, err = s.curation.RecordsOf(ctx, row.ID, MaxCurationRefs); err != nil {
-			return View{}, fmt.Errorf("songview: records: %w", err)
+	return v, row.MuseID, nil
+}
+
+// judgeTakes adds the ladder strengths and the Ears flags to the listed takes.
+func (s *Service) judgeTakes(ctx context.Context, takes []TakeCard) error {
+	if len(takes) == 0 {
+		return nil
+	}
+	ids := make([]string, len(takes))
+	for i, t := range takes {
+		ids[i] = t.ID
+	}
+	if s.ladder != nil {
+		strengths, _, err := s.ladder.Strengths(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("songview: ladder: %w", err)
 		}
-		if v.Crates, err = s.curation.CratesOf(ctx, row.ID, MaxCurationRefs); err != nil {
-			return View{}, fmt.Errorf("songview: crates: %w", err)
+		for i := range takes {
+			if st, ok := strengths[takes[i].ID]; ok {
+				takes[i].Ladder = &st
+			}
 		}
 	}
-	return v, nil
+	if s.flags != nil {
+		flags, err := s.flags.FlagCodes(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("songview: flags: %w", err)
+		}
+		for i := range takes {
+			if f := flags[takes[i].ID]; len(f) > 0 {
+				takes[i].Flags = f
+			}
+		}
+	}
+	return nil
 }
 
 // state fills state, archived and queued_jobs of the core from the shared state SQL (C90.4).
-func (s *Service) state(ctx context.Context, c *SongCore) error {
+func (s *Service) state(ctx context.Context, tx *sql.Tx, c *SongCore) error {
 	var st string
 	var archived bool
-	err := s.st.R.QueryRowContext(ctx, `SELECT `+store.SongStateCase+`, st.queued_jobs, st.archived FROM (`+store.SongStateFor(view.FromContext(ctx).HideDiscarded)+` WHERE s.id = ?) st`, c.ID).Scan(&st, &c.QueuedJobs, &archived)
+	err := tx.QueryRowContext(ctx, `SELECT `+store.SongStateCase+`, st.queued_jobs, st.archived FROM (`+store.SongStateFor(view.FromContext(ctx).HideDiscarded)+` WHERE s.id = ?) st`, c.ID).Scan(&st, &c.QueuedJobs, &archived)
 	if err != nil {
 		return fmt.Errorf("songview: state: %w", err)
 	}
@@ -214,11 +270,10 @@ func (s *Service) state(ctx context.Context, c *SongCore) error {
 	return nil
 }
 
-func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, events int) error {
-	r := s.st.R
+func (s *Service) fill(ctx context.Context, tx *sql.Tx, v *View, row songs.Song, takeLimit, events int) error {
 	hide := view.FromContext(ctx).HideDiscarded
 	// roots, primary first
-	rows, err := r.QueryContext(ctx, `SELECT root_track_id FROM song_roots WHERE song_id = ?`+view.FromContext(ctx).NotDiscardedBy("root_track_id")+` ORDER BY root_track_id = ? DESC, root_track_id`, row.ID, row.RootTrackID) //nolint:gosec // G202: fixed fragment
+	rows, err := tx.QueryContext(ctx, `SELECT root_track_id FROM song_roots WHERE song_id = ?`+view.FromContext(ctx).NotDiscardedBy("root_track_id")+` ORDER BY root_track_id = ? DESC, root_track_id`, row.ID, row.RootTrackID) //nolint:gosec // G202: fixed fragment
 	if err != nil {
 		return err
 	}
@@ -236,7 +291,7 @@ func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, 
 	if row.DraftID != nil {
 		var d DraftBlock
 		var label, group sql.NullString
-		err := r.QueryRowContext(ctx, `SELECT id, status, revision, label, request_id, group_key FROM recipe_drafts WHERE id = ?`, *row.DraftID).Scan(&d.ID, &d.Status, &d.Revision, &label, &d.RequestID, &group)
+		err := tx.QueryRowContext(ctx, `SELECT id, status, revision, label, request_id, group_key FROM recipe_drafts WHERE id = ?`, *row.DraftID).Scan(&d.ID, &d.Status, &d.Revision, &label, &d.RequestID, &group)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -249,13 +304,13 @@ func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, 
 		}
 	}
 	// pick
-	pick, err := s.pick(ctx, row.ID)
+	pick, err := s.pick(ctx, tx, row.ID)
 	if err != nil {
 		return err
 	}
 	if pick != nil && hide { // a Pick that points at a discarded take shows no take (C308.2)
 		hide := func(id **string) {
-			if *id != nil && s.takeHidden(ctx, **id) {
+			if *id != nil && takeHidden(ctx, tx, **id) {
 				*id = nil
 			}
 		}
@@ -264,7 +319,7 @@ func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, 
 	}
 	v.Pick = pick
 	// takes
-	trs, err := s.takeRows(ctx, row.ID)
+	trs, err := s.takeRows(ctx, tx, row.ID)
 	if err != nil {
 		return err
 	}
@@ -285,34 +340,11 @@ func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, 
 	if len(trs) > takeLimit {
 		trs = trs[:takeLimit]
 	}
-	ids := make([]string, len(trs))
-	for i, t := range trs {
-		ids[i] = t.card.ID
-	}
-	var strengths map[string]ladder.Strength
-	if s.ladder != nil && len(ids) > 0 {
-		if strengths, _, err = s.ladder.Strengths(ctx, ids); err != nil {
-			return fmt.Errorf("songview: ladder: %w", err)
-		}
-	}
-	var flags map[string][]string
-	if s.flags != nil && len(ids) > 0 {
-		if flags, err = s.flags.FlagCodes(ctx, ids); err != nil {
-			return fmt.Errorf("songview: flags: %w", err)
-		}
-	}
 	for _, t := range trs {
 		c := t.card
 		c.IsPick = pick != nil && pick.TakeID != nil && *pick.TakeID == c.ID
 		c.Pinned = pick != nil && pick.PinnedTakeID != nil && *pick.PinnedTakeID == c.ID
 		c.Flags = []string{}
-		if f := flags[c.ID]; len(f) > 0 {
-			c.Flags = f
-		}
-		if st, ok := strengths[c.ID]; ok {
-			st := st
-			c.Ladder = &st
-		}
 		var req *float64
 		switch {
 		case t.declared.Valid:
@@ -333,37 +365,37 @@ func (s *Service) fill(ctx context.Context, v *View, row songs.Song, takeLimit, 
 		}
 		c.RequestedBPM, c.MeasuredBPM = req, meas
 		if t.jobID.Valid {
-			if c.CostDisplayUSD, err = s.jobCostUSD(ctx, t.jobID.String); err != nil {
+			if c.CostDisplayUSD, err = s.jobCostUSD(ctx, tx, t.jobID.String); err != nil {
 				return err
 			}
 		}
 		v.Takes = append(v.Takes, c)
 	}
 	// proposals (open) and events (newest first)
-	if v.Proposals, err = s.openProposals(ctx, row.ID); err != nil {
+	if v.Proposals, err = s.openProposals(ctx, tx, row.ID); err != nil {
 		return err
 	}
-	if v.Events, err = s.recentEvents(ctx, row.ID, events); err != nil {
+	if v.Events, err = s.recentEvents(ctx, tx, row.ID, events); err != nil {
 		return err
 	}
-	if err := s.soundsBlock(ctx, v, row.ID); err != nil {
+	if err := s.soundsBlock(ctx, tx, v, row.ID); err != nil {
 		return err
 	}
-	if err := s.sessionRefs(ctx, v, row); err != nil {
+	if err := s.sessionRefs(ctx, tx, v, row); err != nil {
 		return err
 	}
 	if len(v.Song.RootTrackIDs) > 0 && row.RootTrackID != nil { // row.RootTrackID is nil for a viewer when the root is discarded
 		var l LineageBlock
 		l.RootTrackID = *row.RootTrackID
 		var maxGen sql.NullInt64
-		if err := r.QueryRowContext(ctx, `SELECT MAX(generation), SUM(generation > 0) FROM tracks WHERE root_track_id = ?`+view.FromContext(ctx).NotDiscarded(""), l.RootTrackID).Scan(&maxGen, &l.ChildrenTotal); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT MAX(generation), SUM(generation > 0) FROM tracks WHERE root_track_id = ?`+view.FromContext(ctx).NotDiscarded(""), l.RootTrackID).Scan(&maxGen, &l.ChildrenTotal); err != nil {
 			return err
 		}
 		l.Generations = int(maxGen.Int64) + 1
 		v.Lineage = &l
 	}
 	var pending int
-	if err := r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provenance_dirty d WHERE
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provenance_dirty d WHERE
 		(d.kind = 'track' AND d.id IN (SELECT track_id FROM take_songs WHERE song_id = ?)) OR (d.kind = 'draft' AND d.id = ?))`, row.ID, nullStr(row.DraftID)).Scan(&pending); err != nil {
 		return err
 	}
@@ -381,9 +413,9 @@ func nullStr(p *string) any {
 	return *p
 }
 
-func (s *Service) takeRows(ctx context.Context, songID string) ([]takeRow, error) {
+func (s *Service) takeRows(ctx context.Context, tx *sql.Tx, songID string) ([]takeRow, error) {
 	//nolint:gosec // G202: the viewer join is a fixed fragment of store.ViewerRatingJoin; the rater is a bound argument
-	rows, err := s.st.R.QueryContext(ctx, `SELECT t.id, t.title, t.status, t.generation, t.parent_track_id, t.origin, t.duration_s, t.recorded_at, t.lossy,
+	rows, err := tx.QueryContext(ctx, `SELECT t.id, t.title, t.status, t.generation, t.parent_track_id, t.origin, t.duration_s, t.recorded_at, t.lossy,
 		(r.engine <> 'unknown'), hs.stars, ha.stars, t.bpm_declared, r.style, t.job_id,
 		EXISTS(SELECT 1 FROM analyses a WHERE a.track_id = t.id AND a.analyzer = 'loudness'),
 		(SELECT json_extract(a.metrics_json, '$.bpm') FROM analyses a WHERE a.track_id = t.id AND a.analyzer = 'tempo' ORDER BY a.created_at DESC, a.version DESC LIMIT 1)
@@ -429,12 +461,12 @@ func (s *Service) takeRows(ctx context.Context, songID string) ([]takeRow, error
 // pick reads song_picks into a picks.PickView (C91.4); nil when the Song never had one. songview reads the row
 // itself so get_song works while picks.Service is a different lane's concern.
 // TODO(L1-B4 follow-up): switch to the picks.Service read path once B4 exposes one, and drop the direct table reads.
-func (s *Service) pick(ctx context.Context, songID string) (*picks.PickView, error) {
+func (s *Service) pick(ctx context.Context, tx *sql.Tx, songID string) (*picks.PickView, error) {
 	var pv picks.PickView
 	var take, pinned, pinnedBy, pinnedAt sql.NullString
 	var evidence string
 	var seq sql.NullInt64
-	err := s.st.R.QueryRowContext(ctx, `SELECT p.take_id, p.source, p.pinned_take_id, p.pinned_by, p.pinned_at, p.evidence_json, p.changed_at, p.last_event_id,
+	err := tx.QueryRowContext(ctx, `SELECT p.take_id, p.source, p.pinned_take_id, p.pinned_by, p.pinned_at, p.evidence_json, p.changed_at, p.last_event_id,
 		(SELECT e.seq FROM pick_events e WHERE e.id = p.last_event_id),
 		(SELECT COUNT(*) FROM pick_proposals q WHERE q.song_id = p.song_id AND q.state = 'open')
 		FROM song_picks p WHERE p.song_id = ?`, songID).Scan(&take, &pv.Source, &pinned, &pinnedBy, &pinnedAt, &evidence, &pv.ChangedAt, &pv.LastEventID, &seq, &pv.OpenProposals)
@@ -456,7 +488,7 @@ func (s *Service) pick(ctx context.Context, songID string) (*picks.PickView, err
 		kind, _, _ := strings.Cut(pinnedBy.String, ":")
 		pv.PinnedByKind = &kind
 		name := pinnedBy.String
-		_ = s.st.R.QueryRowContext(ctx, `SELECT actor_name FROM pick_events WHERE song_id = ? AND actor = ? ORDER BY seq DESC LIMIT 1`, songID, pinnedBy.String).Scan(&name)
+		_ = tx.QueryRowContext(ctx, `SELECT actor_name FROM pick_events WHERE song_id = ? AND actor = ? ORDER BY seq DESC LIMIT 1`, songID, pinnedBy.String).Scan(&name)
 		pv.PinnedByName = &name
 	}
 	if pinnedAt.Valid {
@@ -467,8 +499,8 @@ func (s *Service) pick(ctx context.Context, songID string) (*picks.PickView, err
 	return &pv, nil
 }
 
-func (s *Service) openProposals(ctx context.Context, songID string) ([]picks.Proposal, error) {
-	rows, err := s.st.R.QueryContext(ctx, `SELECT id, song_id, take_id, rationale, principal_id, principal_name, state, created_at, decided_at, decided_by
+func (s *Service) openProposals(ctx context.Context, tx *sql.Tx, songID string) ([]picks.Proposal, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, song_id, take_id, rationale, principal_id, principal_name, state, created_at, decided_at, decided_by
 		FROM pick_proposals WHERE song_id = ? AND state = 'open' ORDER BY created_at, id`, songID)
 	if err != nil {
 		return nil, fmt.Errorf("songview: proposals: %w", err)
@@ -492,12 +524,12 @@ func (s *Service) openProposals(ctx context.Context, songID string) ([]picks.Pro
 	return out, rows.Err()
 }
 
-func (s *Service) recentEvents(ctx context.Context, songID string, n int) ([]picks.PickEvent, error) {
+func (s *Service) recentEvents(ctx context.Context, tx *sql.Tx, songID string, n int) ([]picks.PickEvent, error) {
 	out := []picks.PickEvent{}
 	if n == 0 {
 		return out, nil
 	}
-	rows, err := s.st.R.QueryContext(ctx, `SELECT rowid, id, song_id, seq, at, from_take_id, to_take_id, from_source, to_source, reason, actor, actor_kind, actor_name, evidence_json
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, id, song_id, seq, at, from_take_id, to_take_id, from_source, to_source, reason, actor, actor_kind, actor_name, evidence_json
 		FROM pick_events WHERE song_id = ? ORDER BY seq DESC LIMIT ?`, songID, n)
 	if err != nil {
 		return nil, fmt.Errorf("songview: events: %w", err)
@@ -522,12 +554,11 @@ func (s *Service) recentEvents(ctx context.Context, songID string, n int) ([]pic
 	return out, rows.Err()
 }
 
-func (s *Service) soundsBlock(ctx context.Context, v *View, songID string) error {
-	r := s.st.R
-	if err := r.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM sound_taxonomy_versions`).Scan(&v.Sounds.TaxonomyVersion); err != nil {
+func (s *Service) soundsBlock(ctx context.Context, tx *sql.Tx, v *View, songID string) error {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM sound_taxonomy_versions`).Scan(&v.Sounds.TaxonomyVersion); err != nil {
 		return err
 	}
-	rows, err := r.QueryContext(ctx, `SELECT facet, value, origin, detail_json FROM song_sounds WHERE song_id = ? ORDER BY facet, value`, songID)
+	rows, err := tx.QueryContext(ctx, `SELECT facet, value, origin, detail_json FROM song_sounds WHERE song_id = ? ORDER BY facet, value`, songID)
 	if err != nil {
 		return fmt.Errorf("songview: sounds: %w", err)
 	}
@@ -549,7 +580,7 @@ func (s *Service) soundsBlock(ctx context.Context, v *View, songID string) error
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	rows, err = r.QueryContext(ctx, `SELECT term FROM song_unmapped_terms WHERE song_id = ? ORDER BY term LIMIT 10`, songID)
+	rows, err = tx.QueryContext(ctx, `SELECT term FROM song_unmapped_terms WHERE song_id = ? ORDER BY term LIMIT 10`, songID)
 	if err != nil {
 		return err
 	}
@@ -564,8 +595,8 @@ func (s *Service) soundsBlock(ctx context.Context, v *View, songID string) error
 	return rows.Err()
 }
 
-func (s *Service) sessionRefs(ctx context.Context, v *View, row songs.Song) error {
-	rows, err := s.st.R.QueryContext(ctx, `SELECT x.id, x.kind, x.name FROM sessions x WHERE x.hidden_at IS NULL AND x.id IN (
+func (s *Service) sessionRefs(ctx context.Context, tx *sql.Tx, v *View, row songs.Song) error {
+	rows, err := tx.QueryContext(ctx, `SELECT x.id, x.kind, x.name FROM sessions x WHERE x.hidden_at IS NULL AND x.id IN (
 		SELECT m.session_id FROM session_members m WHERE m.member_kind = 'track' AND m.member_id IN (SELECT track_id FROM take_songs WHERE song_id = ?)
 		UNION SELECT m.session_id FROM session_members m WHERE m.member_kind = 'draft' AND m.member_id = ?)
 		ORDER BY x.started_at DESC, x.id DESC LIMIT 10`, row.ID, nullStr(row.DraftID))
@@ -584,8 +615,8 @@ func (s *Service) sessionRefs(ctx context.Context, v *View, row songs.Song) erro
 }
 
 // takeHidden reports whether the viewer of ctx may not see the take.
-func (s *Service) takeHidden(ctx context.Context, id string) bool {
+func takeHidden(ctx context.Context, tx *sql.Tx, id string) bool {
 	var st string
-	err := s.st.R.QueryRowContext(ctx, `SELECT status FROM tracks WHERE id = ?`, id).Scan(&st)
+	err := tx.QueryRowContext(ctx, `SELECT status FROM tracks WHERE id = ?`, id).Scan(&st)
 	return err == nil && st == "discarded"
 }

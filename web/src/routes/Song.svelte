@@ -24,9 +24,14 @@
     PENDING_REFETCH_MS,
     acceptProposalRequest,
     dismissProposalRequest,
+    followPending,
     orderTakes,
-    pendingDelay,
+    rebaseSongEdit,
     selectForDuel,
+    songActionsKey,
+    songEditPatch,
+    startSongEdit,
+    type SongEdit,
   } from "../lib/songView";
   import { tokenLabel } from "../lib/soundsView";
   import { fetchViewer } from "../lib/viewer";
@@ -64,17 +69,17 @@
   let error = $state("");
   let note = $state("");
   let selected = $state<string[]>([]);
-  let editing = $state(false);
-  let titleDraft = $state("");
-  let angleDraft = $state("");
+  let edit = $state<SongEdit | null>(null);
   let pickingMuse = $state(false);
   let angles = $state<string[]>([]);
   // svelte-ignore state_referenced_locally
   let actions = $state<NextActionItem[] | null>(initialActions ?? null);
-  let attempts = 0;
+  let changes = $state(0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
+  const pending = $derived(view?.pick?.pending === true || view?.pending === true);
+  const actionsKey = $derived(songActionsKey(view));
   const takes = $derived(view ? orderTakes(view.takes) : []);
   const queue = $derived(takes.map((t) => t.id));
   const titleOf = (tid: string) => view?.takes.find((t) => t.id === tid)?.title ?? tid;
@@ -100,30 +105,35 @@
     }
   }
 
-  // Route change: reload. A queued recompute (`pending`) is polled at most three times, 1.5 s apart.
+  // Route change: reload.
   $effect(() => {
     void id;
     untrack(() => {
-      attempts = 0;
       if (!initial) view = null;
       selected = [];
       if (!initial) void load();
     });
+    return () => clearTimeout(timer); // a refetch owed to a change on the Song being left
   });
+  // A queued recompute (`pending`) is followed until it settles; a change of the user's starts over at the quick pace.
   $effect(() => {
-    const delay = pendingDelay(view?.pick?.pending === true || view?.pending === true, attempts);
-    if (delay === null) return;
-    timer = setTimeout(() => {
-      attempts++;
-      void load(true);
-    }, delay);
-    return () => clearTimeout(timer);
+    void id;
+    void changes;
+    if (!pending) return;
+    const ac = new AbortController();
+    void followPending({
+      pending: () => pending,
+      load: () => load(true),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      signal: ac.signal,
+    });
+    return () => ac.abort();
   });
-  // The Song's own next actions (re-read when the Song reloads, e.g. after a Pick change).
+  // The Song's own next actions (re-read when what they derive from changes, e.g. the Pick).
   $effect(() => {
     if (initialActions) return;
     void id;
-    void view?.song.revision;
+    void actionsKey;
     void fetchSubjectActions("song", id).then((a) => (actions = a));
   });
   // Board angles for the datalist (once, human or agent alike).
@@ -136,7 +146,7 @@
 
   /** A rating or status change can move the Pick: refetch shortly, then follow `pending`. */
   function changed() {
-    attempts = 0;
+    changes++;
     clearTimeout(timer);
     timer = setTimeout(() => void load(true), PENDING_REFETCH_MS);
   }
@@ -172,36 +182,33 @@
     }
   }
 
-  async function patch(body: Omit<components["schemas"]["UpdateSongInBody"], "revision">): Promise<boolean> {
-    if (!view) return false;
+  async function patch(body: components["schemas"]["UpdateSongInBody"]): Promise<"saved" | "conflict" | "failed"> {
     note = "";
     try {
-      const r = await api.PATCH("/api/songs/{id}", { params: { path: { id } }, body: { ...body, revision: view.song.revision } });
+      const r = await api.PATCH("/api/songs/{id}", { params: { path: { id } }, body });
       if (!r.data) {
         await fail(r, "Could not save the change");
-        return false;
+        return r.response.status === 409 ? "conflict" : "failed";
       }
+      // an open form is not made stale by the page's own change (Hide, another Muse)
+      if (edit?.base.revision === body.revision) edit = rebaseSongEdit(edit, r.data);
       await load(true);
-      return true;
+      return "saved";
     } catch {
       note = "Could not save the change";
-      return false;
+      return "failed";
     }
   }
   function startEdit() {
-    if (!view) return;
-    titleDraft = view.song.title;
-    angleDraft = view.song.angle ?? "";
-    editing = true;
+    if (view) edit = startSongEdit(view.song);
   }
   async function saveEdit(e: Event) {
     e.preventDefault();
-    if (!view) return;
-    const body: Omit<components["schemas"]["UpdateSongInBody"], "revision"> = {};
-    if (titleDraft.trim() && titleDraft.trim() !== view.song.title) body.title = titleDraft.trim();
-    const a = angleDraft.trim();
-    if (a !== (view.song.angle ?? "")) body.angle = a === "" ? null : a;
-    if (Object.keys(body).length === 0 || (await patch(body))) editing = false;
+    if (!edit) return;
+    const body = songEditPatch(edit);
+    const result = body ? await patch(body) : "saved";
+    if (result === "saved") edit = null;
+    else if (result === "conflict" && edit && view) edit = rebaseSongEdit(edit, view.song); // reloaded: the next Save answers for what is shown
   }
 
   let duelKey = "";
@@ -239,13 +246,13 @@
       <p role="status" data-testid="song-retired">This Song was merged{#if s.retired_into} into <a href="/songs/{encodeURIComponent(s.retired_into)}">another Song</a>{/if}.</p>
     {/if}
     <header>
-      {#if editing}
+      {#if edit}
         <form class="edit" onsubmit={saveEdit}>
-          <label>Title <input bind:value={titleDraft} maxlength="200" required data-testid="song-title-input" /></label>
-          <label>Angle <input bind:value={angleDraft} list="song-angles" maxlength="80" data-testid="song-angle-input" /></label>
+          <label>Title <input bind:value={edit.title} maxlength="200" required data-testid="song-title-input" /></label>
+          <label>Angle <input bind:value={edit.angle} list="song-angles" maxlength="80" data-testid="song-angle-input" /></label>
           <datalist id="song-angles">{#each angles as a (a)}<option value={a}></option>{/each}</datalist>
           <button type="submit" data-testid="song-save">Save</button>
-          <button type="button" onclick={() => (editing = false)}>Cancel</button>
+          <button type="button" onclick={() => (edit = null)}>Cancel</button>
         </form>
       {:else}
         <h1 data-testid="song-title">{s.title}</h1>
@@ -280,19 +287,19 @@
         Muse:
         {#if view.muse}
           <a href="/muses/{encodeURIComponent(view.muse.id)}" data-testid="song-muse">{view.muse.title}{#if view.muse.artist} · {view.muse.artist}{/if}</a>
-          {#if human && !s.retired}<button type="button" onclick={() => patch({ muse_id: null })} data-testid="song-muse-clear">Clear</button>{/if}
+          {#if human && !s.retired}<button type="button" onclick={() => patch({ revision: s.revision, muse_id: null })} data-testid="song-muse-clear">Clear</button>{/if}
         {:else}
           <span class="muted">none</span>
         {/if}
         {#if human && !s.retired}
           <button type="button" onclick={() => (pickingMuse = !pickingMuse)} data-testid="song-muse-change">{view.muse ? "Change" : "Assign"}</button>
-          <button type="button" aria-pressed={s.hidden} onclick={() => patch({ hidden: !s.hidden })} data-testid="song-hide">{s.hidden ? "Unhide" : "Hide"}</button>
+          <button type="button" aria-pressed={s.hidden} onclick={() => patch({ revision: s.revision, hidden: !s.hidden })} data-testid="song-hide">{s.hidden ? "Unhide" : "Hide"}</button>
         {/if}
       </p>
       {#if pickingMuse}
         <MusePicker
           onpick={async (m) => {
-            if (await patch({ muse_id: m.id })) pickingMuse = false;
+            if ((await patch({ revision: s.revision, muse_id: m.id })) === "saved") pickingMuse = false;
           }}
           oncancel={() => (pickingMuse = false)}
         />

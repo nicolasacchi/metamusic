@@ -5,7 +5,7 @@
   import BatchCard from "../lib/components/BatchCard.svelte";
   import JobRow from "../lib/components/JobRow.svelte";
   import { pushToast } from "../lib/judge.svelte";
-  import { pollDelayMs, type Viewer } from "../lib/jobState";
+  import { POLL_MS, followBatch, newestLoad, type Viewer } from "../lib/jobState";
   import { player } from "../lib/player.svelte";
   import PodList from "../lib/components/PodList.svelte";
   import { podErrorCodes, shouldPollPods } from "../lib/bulkView";
@@ -22,7 +22,6 @@
   let batch = $state<Batch | null>(null);
   let error = $state("");
   let busy = $state(false);
-  let tick = $state(0);
   // The pod block (m6-bulk C398.6) is the Owner's: list_pods is Owner-only, so nobody else asks.
   let pods = $state<Pod[]>([]);
 
@@ -47,28 +46,44 @@
     }
   }
 
-  async function load() {
-    try {
-      const r = await api.GET("/api/batches/{id}", { params: { path: { id } } });
-      if (r.data) {
-        batch = r.data;
-        error = "";
-        void loadPods();
-      } else error = r.error?.message ?? "Could not load the batch";
-    } catch {
-      error = "Could not load the batch";
-    }
-  }
+  const load = newestLoad<Batch>(
+    async () => {
+      try {
+        const r = await api.GET("/api/batches/{id}", { params: { path: { id } } });
+        return r.data ? { data: r.data } : { error: r.error?.message ?? "Could not load the batch" };
+      } catch {
+        return { error: "Could not load the batch" };
+      }
+    },
+    (r) => {
+      if ("error" in r) return void (error = r.error);
+      batch = r.data;
+      error = "";
+      void loadPods();
+    },
+  );
+  // Follows the batch while mounted and visible: a change of a watched take (watchedJobs) shows at once through wait_for_job,
+  // everything else within 5 s.
   $effect(() => {
-    void load();
-  });
-  // Poll every 5 s while any take is live.
-  $effect(() => {
-    void tick; // re-armed after every attempt, so a failed fetch does not stop the poll
-    const delay = pollDelayMs(batch?.jobs ?? []);
-    if (delay === null) return;
-    const t = setTimeout(() => void load().finally(() => tick++), delay);
-    return () => clearTimeout(t);
+    const ac = new AbortController();
+    void followBatch({
+      load,
+      batch: () => batch,
+      wait: async (job, signal) => {
+        try {
+          const r = await api.GET("/api/jobs/{id}/wait", { params: { path: { id: job.id }, query: { since_state: job.state, timeout_s: POLL_MS / 1000 } }, signal });
+          return r.data !== undefined;
+        } catch {
+          return false;
+        }
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      visible: async () => {
+        while (document.hidden) await new Promise<void>((res) => document.addEventListener("visibilitychange", () => res(), { once: true }));
+      },
+      signal: ac.signal,
+    });
+    return () => ac.abort();
   });
 
   // Playing a finished take queues the batch's finished takes in take order.

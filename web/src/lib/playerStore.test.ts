@@ -327,6 +327,32 @@ describe("installPersistence", () => {
     expect(saved(r.store)).toBeNull();
   });
 
+  test("a seek on a restored, not yet resumed take survives another reload", () => {
+    const r = rig();
+    r.p.restore({ v: 1, queue: ["a", "b"], index: 0, queuedNext: 0, position: 40, trackId: "a", source: null, savedAt: NOW - 1000 });
+    installPersistence(r.p, r.env);
+    r.p.seek(120);
+    r.win.dispatchEvent(new Event("pagehide"));
+    expect(load(r.store, NOW)).toMatchObject({ trackId: "a", position: 120, savedAt: NOW });
+  });
+
+  const edits: [string, (p: Player) => void, string[]][] = [
+    ["playNext", (p) => p.playNext("z"), ["a", "z", "b", "c"]],
+    ["enqueue", (p) => p.enqueue("z"), ["a", "b", "c", "z"]],
+    ["remove", (p) => void p.remove(1), ["a", "c"]],
+    ["move", (p) => void p.move(1, 2), ["a", "c", "b"]],
+    ["clearUpcoming", (p) => void p.clearUpcoming(), ["a"]],
+  ];
+  for (const [name, edit, queue] of edits) {
+    test(`${name} on a restored, not yet resumed queue is saved at its position`, () => {
+      const r = rig();
+      r.p.restore({ v: 1, queue: ["a", "b", "c"], index: 0, queuedNext: 0, position: 40, trackId: "a", source: null, savedAt: NOW - 1000 });
+      installPersistence(r.p, r.env);
+      edit(r.p);
+      expect(saved(r.store)).toMatchObject({ trackId: "a", position: 40, queue });
+    });
+  }
+
   test("restore refuses when something is already loaded", () => {
     const r = rig();
     r.p.play("a", ["a"]);

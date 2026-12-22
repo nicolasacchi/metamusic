@@ -474,11 +474,8 @@
         "outcome": {
           "enum": [
             "clean",
-            "truncated"
-          ],
-          "type": [
-            "string",
-            "null"
+            "truncated",
+            null
           ]
         },
         "parent_track_id": {
@@ -1237,11 +1234,8 @@
               "outcome": {
                 "enum": [
                   "clean",
-                  "truncated"
-                ],
-                "type": [
-                  "string",
-                  "null"
+                  "truncated",
+                  null
                 ]
               },
               "parent_track_id": {
@@ -2018,11 +2012,8 @@
               "outcome": {
                 "enum": [
                   "clean",
-                  "truncated"
-                ],
-                "type": [
-                  "string",
-                  "null"
+                  "truncated",
+                  null
                 ]
               },
               "parent_track_id": {
@@ -2774,11 +2765,8 @@
                     "task_class": {
                       "enum": [
                         "turbo",
-                        "base"
-                      ],
-                      "type": [
-                        "string",
-                        "null"
+                        "base",
+                        null
                       ]
                     },
                     "tier_b": {
@@ -3292,11 +3280,8 @@
                     "task_class": {
                       "enum": [
                         "turbo",
-                        "base"
-                      ],
-                      "type": [
-                        "string",
-                        "null"
+                        "base",
+                        null
                       ]
                     },
                     "tier_b": {
@@ -4295,11 +4280,8 @@
         "outcome": {
           "enum": [
             "clean",
-            "truncated"
-          ],
-          "type": [
-            "string",
-            "null"
+            "truncated",
+            null
           ]
         },
         "parent_track_id": {
@@ -4757,7 +4739,10 @@
                     "type": "string"
                   }
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "queued_jobs": {
                 "format": "int64",
@@ -4886,7 +4871,10 @@
               "type": "string"
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -5101,7 +5089,10 @@
               "type": "string"
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "muse": {
           "properties": {
@@ -5121,7 +5112,10 @@
               "type": "string"
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "pending": {
           "type": "boolean"
@@ -5165,7 +5159,10 @@
                   "type": "string"
                 }
               },
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "pinned_take_id": {
               "type": [
@@ -5194,7 +5191,10 @@
               ]
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "proposals": {
           "items": {
@@ -5314,11 +5314,8 @@
                 "reference",
                 "request_id",
                 "manual",
-                "cleared"
-              ],
-              "type": [
-                "string",
-                "null"
+                "cleared",
+                null
               ]
             },
             "archived": {
@@ -5440,7 +5437,10 @@
                   ]
                 }
               },
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "unmapped": {
               "items": {
@@ -5505,7 +5505,10 @@
                     "type": "number"
                   }
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "lossy": {
                 "type": "boolean"
@@ -5555,7 +5558,10 @@
                     ]
                   }
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "title": {
                 "type": "string"
@@ -5969,7 +5975,10 @@
               "type": "integer"
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "loudness": {
           "properties": {
@@ -9505,7 +9514,10 @@
                     "type": "string"
                   }
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "queued_jobs": {
                 "format": "int64",
@@ -11050,11 +11062,8 @@
             "outcome": {
               "enum": [
                 "clean",
-                "truncated"
-              ],
-              "type": [
-                "string",
-                "null"
+                "truncated",
+                null
               ]
             },
             "parent_track_id": {

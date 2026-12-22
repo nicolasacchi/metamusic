@@ -152,6 +152,8 @@ export function clear(kv: KV): void {
 export interface Persisted {
   el: HTMLElement | null;
   state: { trackId: string; playing: boolean; restored: number | null };
+  /** The user moved the position or changed the queue. */
+  edited: boolean;
   snapshot(): PlayerSnapshot;
 }
 
@@ -177,8 +179,8 @@ export function persistEnv(): PersistEnv {
 
 /** Saves the player right now (same rule as the automatic saves). For the moments the page may be about to unload. */
 export function persistNow(player: Persisted, env: PersistEnv = persistEnv()): void {
-  // A restored, not yet resumed player keeps its original save time: looking at it must not extend the 24 h.
-  if (player.state.trackId && player.state.restored === null) save(env.kv, player.snapshot(), env.now());
+  // A restored, not yet resumed player keeps its original save time: looking at it must not extend the 24 h, changing it does.
+  if (player.state.trackId && (player.state.restored === null || player.edited)) save(env.kv, player.snapshot(), env.now());
 }
 
 /**

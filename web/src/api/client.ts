@@ -41,13 +41,17 @@ function isApiRequest(req: Request): boolean {
   return p.startsWith("/api/") || p.startsWith("/human/api/");
 }
 
-async function problemCode(res: Response): Promise<string> {
+async function problemOf(res: Response): Promise<{ code: string; reason: string }> {
+  const p = { code: "", reason: "" };
   try {
     const b: unknown = await res.clone().json();
-    return typeof b === "object" && b !== null && "code" in b ? String((b as { code: unknown }).code) : "";
+    if (typeof b !== "object" || b === null) return p;
+    if ("code" in b) p.code = String(b.code);
+    if ("details" in b && typeof b.details === "object" && b.details !== null && "reason" in b.details) p.reason = String(b.details.reason);
   } catch {
-    return "";
+    /* not a problem body (the edge's own answer) */
   }
+  return p;
 }
 
 export function createApi(opts: ApiOptions = {}) {
@@ -88,14 +92,14 @@ export function createApi(opts: ApiOptions = {}) {
       if (response.status === 401) {
         // Production: the edge answers an unconfirmed /human/api call itself, with a 401 that is not ours.
         if (isHumanApi(request) && (await appReachable(request))) return afterStepUp(request, "edge");
-        session.confirmed();
+        session.confirmed((await problemOf(response)).reason === "device_session_ended");
         return undefined;
       }
       session.ok();
       if (response.status === 429) {
         throw new RateLimited(retryAfter(response.headers.get("Retry-After")));
       }
-      if (response.status === 403 && (await problemCode(response)) === "STEP_UP_REQUIRED") {
+      if (response.status === 403 && (await problemOf(response)).code === "STEP_UP_REQUIRED") {
         return afterStepUp(request, "local");
       }
       return undefined;

@@ -265,7 +265,13 @@ page (`/human/devices`, `/human/subsonic`); the device carries the user's role a
 - An Editor or Listener is limited to 5 active devices and 5 active Subsonic clients; a sixth answers
   `422 DEVICE_LIMIT` and the user revokes one first. The Owner is unlimited.
 - A user lists and revokes only their own. The Owner lists all (with an owner column) and revokes any:
-  open the page, find the device by owner and label, revoke; it stops on its next request.
+  open the page, find the device by owner and label, revoke; it stops on its next request. The revoked browser then
+  shows "This device's session ended" on every page outside `/human/`, until someone chooses "Continue with sign-in"
+  or pairs it again there. Signing in another way (through a `/human/` page or at `/auth/login`) does not end that state:
+  - a `/human/` link opened there goes through the sign-in and then lands once on that page; "Continue with sign-in" leads
+    to `/`, so open the link again;
+  - with `MM_AUTH=local` the sign-in works, but when it later expires the browser shows that page again instead of the
+    login form.
 - A lost phone: the user revokes it themselves, or the Owner does. Removing the user from `MM_USERS`
   and restarting cuts all of their devices.
 - The offline set stays a single Owner set; a non-owner phone streams but has no offline set.

@@ -45,7 +45,6 @@ var baseWireNames = map[string]string{
 	// M5: package-local names too generic for the one OpenAPI namespace.
 	"internal/songpr.Diff":              "PatchDiff",
 	"internal/songpr.LineChange":        "PatchLineChange",
-	"internal/songpr.StyleChange":       "PatchStyleChange",
 	"internal/songpr.Scope":             "PatchScope",
 	"internal/songpr.ScopedSection":     "PatchScopedSection",
 	"internal/songpr.Bounds":            "PatchBounds",

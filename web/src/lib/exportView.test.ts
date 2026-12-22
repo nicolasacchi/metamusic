@@ -23,9 +23,11 @@ import {
 type Handler = (req: Request, body: unknown) => Response | Promise<Response>;
 function rig(handler: Handler) {
   const reqs: { method: string; path: string; search: string; body: unknown; headers: Headers }[] = [];
+  let reloads = 0;
+  const session = createSession({ reload: () => void reloads++, storage: { getItem: () => null, setItem: () => {} }, sleep: async () => {}, onLine: () => true, fetch: async () => new Response("{}") });
   const api = createApi({
     baseUrl: "http://localhost",
-    session: createSession({ reload: () => {}, storage: { getItem: () => null, setItem: () => {} }, sleep: async () => {}, onLine: () => true, fetch: async () => new Response("{}") }),
+    session,
     fetch: async (req) => {
       const text = req.method === "GET" ? "" : await req.clone().text();
       const body = text ? JSON.parse(text) : undefined;
@@ -34,7 +36,7 @@ function rig(handler: Handler) {
       return handler(req, body);
     },
   });
-  return { api, reqs };
+  return { api, reqs, session, reloads: () => reloads };
 }
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { "content-type": status >= 400 ? "application/problem+json" : "application/json" } });
@@ -198,16 +200,27 @@ describe("copyContext", () => {
 describe("unpairBrowser", () => {
   test("calls revoke_own_device then location.assign('/start')", async () => {
     const calls: string[] = [];
-    const { api, reqs } = rig(() => json({ id: "d", name: "n", revoked_at: "2026-10-13T00:00:00Z" }));
-    const ok = await unpairBrowser(api, (u) => void calls.push(u));
+    const { api, reqs, session } = rig(() => json({ id: "d", name: "n", revoked_at: "2026-10-13T00:00:00Z" }));
+    const ok = await unpairBrowser(api, session, (u) => void calls.push(u));
     expect(ok).toBe(true);
     expect(reqs.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /api/devices/self/revoke"]);
     expect(calls).toEqual(["/start"]);
   });
+  test("a background call refused while the device is being revoked does not reload the page", async () => {
+    const calls: string[] = [];
+    const { api, session, reloads } = rig(async (req) => {
+      if (req.method === "GET") return json({ code: "UNAUTHENTICATED", message: "authentication required", details: {} }, 401);
+      await api.GET("/api/device-profiles"); // answered between the revocation and its response
+      return json({ id: "d", name: "n", revoked_at: "2026-10-13T00:00:00Z" });
+    });
+    expect(await unpairBrowser(api, session, (u) => void calls.push(u))).toBe(true);
+    expect(calls).toEqual(["/start"]);
+    expect(reloads()).toBe(0);
+  });
   test("a failure stays on the page", async () => {
     const calls: string[] = [];
-    const { api } = rig(() => json({ code: "NOT_A_DEVICE", message: "nope" }, 403));
-    expect(await unpairBrowser(api, (u) => void calls.push(u))).toBe(false);
+    const { api, session } = rig(() => json({ code: "NOT_A_DEVICE", message: "nope" }, 403));
+    expect(await unpairBrowser(api, session, (u) => void calls.push(u))).toBe(false);
     expect(calls).toEqual([]);
   });
 });

@@ -112,6 +112,9 @@ import (
 // BULK-P6 (C398.2): estimate_generation gains options.pod_canary (an enum of one value, a three-word doc). Re-baselined 118756 -> 119142
 // (measured 119042, +286 over the 118756 the tree measured before this lane, +100 headroom; the plan's budget is 300 bytes). The estimate
 // output's pod block and list_pods (generic) add nothing to tools/list.
+//
+// Nullable response fields: not re-baselined (measured 118994). Declaring them measured 119194, over the ceiling; slimOutputSchema dropping
+// the type beside an enum that lists null keeps it under. The next growth means demoting first-class tools to generic (C41).
 const toolsCeilingBytes = 119142
 
 // TestToolsList_Ceiling: tools/list stays within the absolute ceiling. The

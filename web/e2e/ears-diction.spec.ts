@@ -1,6 +1,6 @@
 // matrix: chrome-only because it is a server-side data flow (analyze, stored diction rows, marks, lexicon); the karaoke view is the shared Track card
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from "./fixtures";
-import { allTracks, apiJSON, audioTime, openNav, ownTracks, type Item } from "./helpers";
+import { allTracks, apiJSON, audioTime, openNav, ownTracks, trackByTitle, type Item } from "./helpers";
 import { createHuman, estimate, pollBatch, allTerminal } from "./m3Api";
 
 // The karaoke view and the Diction Lab (M5b W2). A take gets its listening check through the ordinary estimate and confirmation (the
@@ -18,7 +18,7 @@ interface DictionLine {
   mark: { human: string | null };
 }
 
-/** The take's listening check, made once per server (the specs of this file share one). */
+/** The take's listening check, made once per server and take (the tests of this file share a server). */
 async function analyze(request: APIRequestContext, id: string): Promise<void> {
   if ((await request.get(`/api/tracks/${id}/tier-b`)).status() === 200) return;
   const e = await estimate(request, "/api/generations/estimate", { items: [{ mode: "analyze", track_ids: [id] }] });
@@ -92,12 +92,18 @@ test("the karaoke view lists the lines with their class, and marks are kept and 
 
 // The fake worker cannot align words in these takes (they have no plan score), so no line has a time. This stubs the read with
 // invented, timed Italian lines to watch the playhead in a real browser; the marks and the rest above are the server's own.
-test("a tap on a timed line plays from it, the line and the word at the playhead are highlighted", async ({ page, request }, info) => {
+// The lines must lie inside the take: a tap on a line at or past its end plays nothing, the take is over at once and the button says
+// "Play" again. The takes of ownTracks do not give that (the first one of the Pixel 7 pair is the 2 s take of --short-audio), so
+// every project uses the 9 s one, and the tapped last line has no end so that a slow run still finds the playhead in it. (Today's
+// server sets start and end together, internal/diction/lines.go; the schema allows a line without an end.) Playback from 0 would
+// need 4 s to reach that line: the 3 s timeouts tell it from playback that starts there.
+test("a tap on a timed line plays from it, the line and the word at the playhead are highlighted", async ({ page, request }) => {
   const errors = watchConsole(page);
-  const [mine] = await ownTracks(request, info);
+  const mine = await trackByTitle(request, "Syn song 05");
+  expect(mine.duration_s, "the invented lines lie inside the take").toBeGreaterThan(6);
   await analyze(request, mine.id);
   const word = (i: number, text: string, s: number) => ({ i, text, start_s: s, end_s: s + 0.4, timing: "heard", match: "exact", heard: "" });
-  const line = (idx: number, text: string, s: number, e: number) => ({
+  const line = (idx: number, text: string, s: number, e: number | null) => ({
     section_idx: 0,
     line_idx: idx,
     text,
@@ -118,18 +124,20 @@ test("a tap on a timed line plays from it, the line and the word at the playhead
     lexicon_hits: [],
     truncated: false,
     next_cursor: null,
-    lines: [line(0, "la luna dorme", 0, 2), line(1, "il mare canta piano", 2, 4), line(2, "dormi ancora un poco", 4, 6)],
+    lines: [line(0, "la luna dorme", 0, 2), line(1, "il mare canta piano", 2, 4), line(2, "dormi ancora un poco", 4, null)],
   };
   await page.route(`**/api/tracks/${mine.id}/diction`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
   await page.goto(`/tracks/${mine.id}`);
   const karaoke = page.getByTestId("karaoke");
   await expect(karaoke.getByTestId("karaoke-line")).toHaveCount(3);
   await expect(karaoke.locator('[data-active="true"]')).toHaveCount(0); // not the playing take: no highlight
-  await karaoke.getByTestId("karaoke-line").nth(1).locator("button.text").click();
+  const tapped = karaoke.getByTestId("karaoke-line").nth(2);
+  await tapped.locator("button.text").click();
   await expect(page.getByTestId("track-play")).toHaveText("Pause");
-  await expect.poll(() => audioTime(page)).toBeGreaterThanOrEqual(1.9);
+  await expect(tapped).toHaveAttribute("data-active", "true", { timeout: 3000 });
+  await expect.poll(() => audioTime(page), { timeout: 3000 }).toBeGreaterThanOrEqual(3.9);
   await expect(karaoke.locator('[data-active="true"]')).toHaveCount(1);
-  await expect(karaoke.locator(".w.now")).toHaveCount(1);
+  await expect(tapped.locator(".w.now")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 

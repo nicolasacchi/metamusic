@@ -428,7 +428,7 @@ type cancelTransformIn struct {
 type TransformParamCap struct {
 	Name     string   `json:"name"`
 	Type     string   `json:"type"`
-	Default  any      `json:"default,omitempty" nullable:"true"`
+	Default  any      `json:"default,omitempty"`
 	Min      *float64 `json:"min,omitempty" nullable:"true"`
 	Max      *float64 `json:"max,omitempty" nullable:"true"`
 	Enum     []string `json:"enum,omitempty" nullable:"false"`

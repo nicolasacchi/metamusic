@@ -2138,7 +2138,34 @@
             "$ref": "#/components/schemas/BoardCounts"
           },
           "muse": {
-            "$ref": "#/components/schemas/MuseRef"
+            "additionalProperties": false,
+            "properties": {
+              "artist": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "artist"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "next_unassigned_cursor": {
             "type": [
@@ -5147,8 +5174,43 @@
             "$ref": "#/components/schemas/Scores"
           },
           "slot_bias": {
-            "$ref": "#/components/schemas/SlotBiasOf",
-            "description": "A duel critic's share of verdicts that named slot A; else null"
+            "additionalProperties": false,
+            "description": "A duel critic's share of verdicts that named slot A; else null",
+            "properties": {
+              "biased": {
+                "description": "At least 20 verdicts and 0.5 is outside the interval",
+                "type": "boolean"
+              },
+              "hi": {
+                "format": "double",
+                "type": "number"
+              },
+              "lo": {
+                "format": "double",
+                "type": "number"
+              },
+              "n": {
+                "description": "Verdicts that named a slot",
+                "format": "int64",
+                "type": "integer"
+              },
+              "share": {
+                "description": "Share that named slot A",
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "n",
+              "share",
+              "lo",
+              "hi",
+              "biased"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "state": {
             "description": "The ratings state, or the duels state when ratings is insufficient (lines for a label critic)",
@@ -5213,7 +5275,30 @@
             ]
           },
           "updated_by": {
-            "$ref": "#/components/schemas/PrincipalRef"
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Principal key (kind:id); \"human\" for the operator as seen by an agent",
+                "type": "string"
+              },
+              "kind": {
+                "description": "human, device, agent or system",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name; \"human\" or \"device\" for agents",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5632,7 +5717,8 @@
             "description": "heard: from recognised words; estimated: the section's time split equally among its lines; null: not timed",
             "enum": [
               "heard",
-              "estimated"
+              "estimated",
+              null
             ],
             "type": [
               "string",
@@ -5676,11 +5762,14 @@
             "type": "string"
           },
           "lexicon_hits": {
-            "description": "At most 10, most mangled first; on the first page only",
+            "description": "At most 10, most mangled first; on the first page only, null when the take has none",
             "items": {
               "$ref": "#/components/schemas/LexiconHit"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "lines": {
             "items": {
@@ -5724,7 +5813,8 @@
             "enum": [
               "clear",
               "unclear",
-              "none"
+              "none",
+              null
             ],
             "type": [
               "string",
@@ -5735,7 +5825,8 @@
             "enum": [
               "clear",
               "unclear",
-              "none"
+              "none",
+              null
             ],
             "type": [
               "string",
@@ -5793,7 +5884,8 @@
             "description": "heard: from the recogniser; interpolated: between two heard neighbours; null: not timed",
             "enum": [
               "heard",
-              "interpolated"
+              "interpolated",
+              null
             ],
             "type": [
               "string",
@@ -7334,7 +7426,8 @@
             "enum": [
               "seed",
               "cli",
-              "trial"
+              "trial",
+              null
             ],
             "type": [
               "string",
@@ -7530,7 +7623,8 @@
             "enum": [
               "bundle_only",
               "bundle_cached_base_baked",
-              "two_cached"
+              "two_cached",
+              null
             ],
             "type": [
               "string",
@@ -7687,7 +7781,8 @@
               "backend_absent",
               "backend_disabled",
               "disarmed",
-              "tripped"
+              "tripped",
+              null
             ],
             "type": [
               "string",
@@ -9724,7 +9819,8 @@
             "description": "Completed jobs only",
             "enum": [
               "clean",
-              "truncated"
+              "truncated",
+              null
             ],
             "type": [
               "string",
@@ -10035,7 +10131,8 @@
             "description": "Completed jobs only",
             "enum": [
               "clean",
-              "truncated"
+              "truncated",
+              null
             ],
             "type": [
               "string",
@@ -10772,39 +10869,6 @@
           "total",
           "calibration",
           "next_cursor"
-        ],
-        "type": "object"
-      },
-      "LibraryModel": {
-        "additionalProperties": false,
-        "properties": {
-          "muses": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "pending": {
-            "description": "Entries waiting in the provenance queue",
-            "format": "int64",
-            "type": "integer"
-          },
-          "sessions": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "songs": {
-            "$ref": "#/components/schemas/SongStateCounts"
-          },
-          "taxonomy_version": {
-            "description": "Newest Sound taxonomy version; 0 when none exists yet",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "songs",
-          "sessions",
-          "taxonomy_version",
-          "pending"
         ],
         "type": "object"
       },
@@ -13248,33 +13312,6 @@
         ],
         "type": "object"
       },
-      "MuseRef": {
-        "additionalProperties": false,
-        "properties": {
-          "artist": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "title",
-          "artist"
-        ],
-        "type": "object"
-      },
       "MuseSummary": {
         "additionalProperties": false,
         "properties": {
@@ -13949,7 +13986,8 @@
             "description": "Why the night would spend nothing; null when a mandate is live",
             "enum": [
               "no_mandate",
-              "mandate_scheduled"
+              "mandate_scheduled",
+              null
             ],
             "type": [
               "string",
@@ -15077,7 +15115,43 @@
             ]
           },
           "style": {
-            "$ref": "#/components/schemas/PatchStyleChange"
+            "additionalProperties": false,
+            "properties": {
+              "added": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "added",
+              "removed"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -15292,42 +15366,6 @@
           "idx",
           "kind",
           "label"
-        ],
-        "type": "object"
-      },
-      "PatchStyleChange": {
-        "additionalProperties": false,
-        "properties": {
-          "added": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "after": {
-            "type": "string"
-          },
-          "before": {
-            "type": "string"
-          },
-          "removed": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "before",
-          "after",
-          "added",
-          "removed"
         ],
         "type": "object"
       },
@@ -15609,7 +15647,30 @@
             ]
           },
           "pinned_by": {
-            "$ref": "#/components/schemas/PrincipalRef"
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Principal key (kind:id); \"human\" for the operator as seen by an agent",
+                "type": "string"
+              },
+              "kind": {
+                "description": "human, device, agent or system",
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name; \"human\" or \"device\" for agents",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "pinned_take_id": {
             "type": [
@@ -15641,11 +15702,16 @@
         "required": [
           "take_id",
           "source",
+          "pinned_take_id",
           "pin_ineligible",
+          "pinned_by",
+          "pinned_at",
+          "evidence",
           "changed_at",
           "last_event_id",
           "seq",
-          "pending"
+          "pending",
+          "open_proposals"
         ],
         "type": "object"
       },
@@ -15679,7 +15745,64 @@
             "$ref": "#/components/schemas/PickView"
           },
           "proposal": {
-            "$ref": "#/components/schemas/PickProposal"
+            "additionalProperties": false,
+            "properties": {
+              "created_at": {
+                "type": "string"
+              },
+              "decided_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "decided_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "proposed_by": {
+                "$ref": "#/components/schemas/PrincipalRef"
+              },
+              "rationale": {
+                "type": "string"
+              },
+              "song_id": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "accepted",
+                  "dismissed",
+                  "superseded",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              "take_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "song_id",
+              "take_id",
+              "rationale",
+              "proposed_by",
+              "state",
+              "created_at",
+              "decided_at",
+              "decided_by"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -15766,7 +15889,8 @@
           "critic_verdict": {
             "enum": [
               "liked",
-              "rejected"
+              "rejected",
+              null
             ],
             "type": [
               "string",
@@ -15777,7 +15901,32 @@
             "$ref": "#/components/schemas/PlanDisplay"
           },
           "edit": {
-            "$ref": "#/components/schemas/PlanEdit"
+            "additionalProperties": false,
+            "properties": {
+              "ops": {
+                "items": {
+                  "$ref": "#/components/schemas/ScoreEditOp"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "rationale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "ops",
+              "rationale"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "expected_audio_s": {
             "format": "int64",
@@ -15874,7 +16023,8 @@
           "verdict": {
             "enum": [
               "liked",
-              "rejected"
+              "rejected",
+              null
             ],
             "type": [
               "string",
@@ -16084,40 +16234,6 @@
         ],
         "type": "object"
       },
-      "PlanCriticVerdict": {
-        "additionalProperties": false,
-        "properties": {
-          "by": {
-            "$ref": "#/components/schemas/PrincipalRef"
-          },
-          "decided_at": {
-            "type": "string"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "verdict": {
-            "enum": [
-              "liked",
-              "rejected"
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "verdict",
-          "note",
-          "by",
-          "decided_at"
-        ],
-        "type": "object"
-      },
       "PlanDisplay": {
         "additionalProperties": false,
         "properties": {
@@ -16137,61 +16253,6 @@
         "required": [
           "abc",
           "bar_spans"
-        ],
-        "type": "object"
-      },
-      "PlanEdit": {
-        "additionalProperties": false,
-        "properties": {
-          "ops": {
-            "items": {
-              "$ref": "#/components/schemas/ScoreEditOp"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "rationale": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "ops",
-          "rationale"
-        ],
-        "type": "object"
-      },
-      "PlanOwnerVerdict": {
-        "additionalProperties": false,
-        "properties": {
-          "decided_at": {
-            "type": "string"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "verdict": {
-            "enum": [
-              "liked",
-              "rejected"
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "verdict",
-          "note",
-          "decided_at"
         ],
         "type": "object"
       },
@@ -16378,7 +16439,8 @@
           "critic_verdict": {
             "enum": [
               "liked",
-              "rejected"
+              "rejected",
+              null
             ],
             "type": [
               "string",
@@ -16462,7 +16524,8 @@
           "verdict": {
             "enum": [
               "liked",
-              "rejected"
+              "rejected",
+              null
             ],
             "type": [
               "string",
@@ -16500,10 +16563,76 @@
         "additionalProperties": false,
         "properties": {
           "critic": {
-            "$ref": "#/components/schemas/PlanCriticVerdict"
+            "additionalProperties": false,
+            "properties": {
+              "by": {
+                "$ref": "#/components/schemas/PrincipalRef"
+              },
+              "decided_at": {
+                "type": "string"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "verdict": {
+                "enum": [
+                  "liked",
+                  "rejected",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "verdict",
+              "note",
+              "by",
+              "decided_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "owner": {
-            "$ref": "#/components/schemas/PlanOwnerVerdict"
+            "additionalProperties": false,
+            "properties": {
+              "decided_at": {
+                "type": "string"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "verdict": {
+                "enum": [
+                  "liked",
+                  "rejected",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "verdict",
+              "note",
+              "decided_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -16844,23 +16973,6 @@
         ],
         "type": "object"
       },
-      "PodWindow": {
-        "additionalProperties": false,
-        "properties": {
-          "armed_at": {
-            "type": "string"
-          },
-          "auto_disarm_at": {
-            "description": "armed_at plus MM_POD_WINDOW_MAX; the loop disarms and stops pods then",
-            "type": "string"
-          }
-        },
-        "required": [
-          "armed_at",
-          "auto_disarm_at"
-        ],
-        "type": "object"
-      },
       "PodsStatus": {
         "additionalProperties": false,
         "properties": {
@@ -16905,7 +17017,24 @@
             "type": "boolean"
           },
           "window": {
-            "$ref": "#/components/schemas/PodWindow"
+            "additionalProperties": false,
+            "properties": {
+              "armed_at": {
+                "type": "string"
+              },
+              "auto_disarm_at": {
+                "description": "armed_at plus MM_POD_WINDOW_MAX; the loop disarms and stops pods then",
+                "type": "string"
+              }
+            },
+            "required": [
+              "armed_at",
+              "auto_disarm_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -18995,82 +19124,6 @@
         ],
         "type": "object"
       },
-      "Score": {
-        "additionalProperties": false,
-        "properties": {
-          "agree": {
-            "description": "Pairs the critic called the way the operator did",
-            "format": "int64",
-            "type": "integer"
-          },
-          "coverage": {
-            "description": "Pairs on which the critic has a value, over the pairs of the window",
-            "format": "double",
-            "type": "number"
-          },
-          "disagreements": {
-            "description": "Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "hi": {
-            "description": "Wilson 95 % upper bound at n_eff",
-            "format": "double",
-            "type": "number"
-          },
-          "lo": {
-            "description": "Wilson 95 % lower bound at n_eff",
-            "format": "double",
-            "type": "number"
-          },
-          "n_eff": {
-            "description": "Effective sample size: the smaller of the pairs the critic called and the distinct takes in them",
-            "format": "int64",
-            "type": "integer"
-          },
-          "pairs": {
-            "description": "Pairs of the reference on which the critic has a value",
-            "format": "int64",
-            "type": "integer"
-          },
-          "predicted": {
-            "description": "Pairs on which the critic called a winner",
-            "format": "int64",
-            "type": "integer"
-          },
-          "rate": {
-            "description": "agree / predicted",
-            "format": "double",
-            "type": "number"
-          },
-          "state": {
-            "enum": [
-              "insufficient",
-              "unknown",
-              "trusted",
-              "contrary"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "pairs",
-          "n_eff",
-          "agree",
-          "predicted",
-          "rate",
-          "lo",
-          "hi",
-          "state",
-          "coverage"
-        ],
-        "type": "object"
-      },
       "ScoreEditOp": {
         "additionalProperties": false,
         "properties": {
@@ -19218,7 +19271,39 @@
             "type": "integer"
           },
           "header": {
-            "$ref": "#/components/schemas/ScoreReportHeader"
+            "additionalProperties": false,
+            "properties": {
+              "bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "meter": {
+                "type": "string"
+              },
+              "q": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "meter",
+              "unit",
+              "q",
+              "bpm",
+              "key"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "ok": {
             "type": "boolean"
@@ -19309,38 +19394,6 @@
           "line",
           "col",
           "rule"
-        ],
-        "type": "object"
-      },
-      "ScoreReportHeader": {
-        "additionalProperties": false,
-        "properties": {
-          "bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "key": {
-            "type": "string"
-          },
-          "meter": {
-            "type": "string"
-          },
-          "q": {
-            "type": "string"
-          },
-          "unit": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "meter",
-          "unit",
-          "q",
-          "bpm",
-          "key"
         ],
         "type": "object"
       },
@@ -19455,13 +19508,241 @@
         "additionalProperties": false,
         "properties": {
           "duels": {
-            "$ref": "#/components/schemas/Score"
+            "additionalProperties": false,
+            "properties": {
+              "agree": {
+                "description": "Pairs the critic called the way the operator did",
+                "format": "int64",
+                "type": "integer"
+              },
+              "coverage": {
+                "description": "Pairs on which the critic has a value, over the pairs of the window",
+                "format": "double",
+                "type": "number"
+              },
+              "disagreements": {
+                "description": "Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "hi": {
+                "description": "Wilson 95 % upper bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "lo": {
+                "description": "Wilson 95 % lower bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "n_eff": {
+                "description": "Effective sample size: the smaller of the pairs the critic called and the distinct takes in them",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pairs": {
+                "description": "Pairs of the reference on which the critic has a value",
+                "format": "int64",
+                "type": "integer"
+              },
+              "predicted": {
+                "description": "Pairs on which the critic called a winner",
+                "format": "int64",
+                "type": "integer"
+              },
+              "rate": {
+                "description": "agree / predicted",
+                "format": "double",
+                "type": "number"
+              },
+              "state": {
+                "enum": [
+                  "insufficient",
+                  "unknown",
+                  "trusted",
+                  "contrary"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "pairs",
+              "n_eff",
+              "agree",
+              "predicted",
+              "rate",
+              "lo",
+              "hi",
+              "state",
+              "coverage"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "lines": {
-            "$ref": "#/components/schemas/Score"
+            "additionalProperties": false,
+            "properties": {
+              "agree": {
+                "description": "Pairs the critic called the way the operator did",
+                "format": "int64",
+                "type": "integer"
+              },
+              "coverage": {
+                "description": "Pairs on which the critic has a value, over the pairs of the window",
+                "format": "double",
+                "type": "number"
+              },
+              "disagreements": {
+                "description": "Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "hi": {
+                "description": "Wilson 95 % upper bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "lo": {
+                "description": "Wilson 95 % lower bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "n_eff": {
+                "description": "Effective sample size: the smaller of the pairs the critic called and the distinct takes in them",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pairs": {
+                "description": "Pairs of the reference on which the critic has a value",
+                "format": "int64",
+                "type": "integer"
+              },
+              "predicted": {
+                "description": "Pairs on which the critic called a winner",
+                "format": "int64",
+                "type": "integer"
+              },
+              "rate": {
+                "description": "agree / predicted",
+                "format": "double",
+                "type": "number"
+              },
+              "state": {
+                "enum": [
+                  "insufficient",
+                  "unknown",
+                  "trusted",
+                  "contrary"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "pairs",
+              "n_eff",
+              "agree",
+              "predicted",
+              "rate",
+              "lo",
+              "hi",
+              "state",
+              "coverage"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "ratings": {
-            "$ref": "#/components/schemas/Score"
+            "additionalProperties": false,
+            "properties": {
+              "agree": {
+                "description": "Pairs the critic called the way the operator did",
+                "format": "int64",
+                "type": "integer"
+              },
+              "coverage": {
+                "description": "Pairs on which the critic has a value, over the pairs of the window",
+                "format": "double",
+                "type": "number"
+              },
+              "disagreements": {
+                "description": "Newest 10 pair keys (a|b) or duel ids the critic called the other way; only when one critic is requested",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "hi": {
+                "description": "Wilson 95 % upper bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "lo": {
+                "description": "Wilson 95 % lower bound at n_eff",
+                "format": "double",
+                "type": "number"
+              },
+              "n_eff": {
+                "description": "Effective sample size: the smaller of the pairs the critic called and the distinct takes in them",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pairs": {
+                "description": "Pairs of the reference on which the critic has a value",
+                "format": "int64",
+                "type": "integer"
+              },
+              "predicted": {
+                "description": "Pairs on which the critic called a winner",
+                "format": "int64",
+                "type": "integer"
+              },
+              "rate": {
+                "description": "agree / predicted",
+                "format": "double",
+                "type": "number"
+              },
+              "state": {
+                "enum": [
+                  "insufficient",
+                  "unknown",
+                  "trusted",
+                  "contrary"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "pairs",
+              "n_eff",
+              "agree",
+              "predicted",
+              "rate",
+              "lo",
+              "hi",
+              "state",
+              "coverage"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -20271,41 +20552,6 @@
         ],
         "type": "object"
       },
-      "SlotBiasOf": {
-        "additionalProperties": false,
-        "properties": {
-          "biased": {
-            "description": "At least 20 verdicts and 0.5 is outside the interval",
-            "type": "boolean"
-          },
-          "hi": {
-            "format": "double",
-            "type": "number"
-          },
-          "lo": {
-            "format": "double",
-            "type": "number"
-          },
-          "n": {
-            "description": "Verdicts that named a slot",
-            "format": "int64",
-            "type": "integer"
-          },
-          "share": {
-            "description": "Share that named slot A",
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "n",
-          "share",
-          "lo",
-          "hi",
-          "biased"
-        ],
-        "type": "object"
-      },
       "SlotOp": {
         "additionalProperties": false,
         "properties": {
@@ -20530,7 +20776,8 @@
               "A",
               "B",
               "C",
-              "D"
+              "D",
+              null
             ],
             "type": [
               "string",
@@ -20697,7 +20944,8 @@
               "reference",
               "request_id",
               "manual",
-              "cleared"
+              "cleared",
+              null
             ],
             "type": [
               "string",
@@ -20806,63 +21054,6 @@
         "required": [
           "id",
           "name"
-        ],
-        "type": "object"
-      },
-      "SongDraft": {
-        "additionalProperties": false,
-        "properties": {
-          "group_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          },
-          "revision": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "revision",
-          "label",
-          "group_key"
-        ],
-        "type": "object"
-      },
-      "SongLineage": {
-        "additionalProperties": false,
-        "properties": {
-          "children_total": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "generations": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "root_track_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "root_track_id",
-          "generations",
-          "children_total"
         ],
         "type": "object"
       },
@@ -21012,28 +21203,6 @@
         ],
         "type": "object"
       },
-      "SongPickRef": {
-        "additionalProperties": false,
-        "properties": {
-          "source": {
-            "enum": [
-              "pinned",
-              "ladder",
-              "stars",
-              "newest"
-            ],
-            "type": "string"
-          },
-          "take_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "take_id",
-          "source"
-        ],
-        "type": "object"
-      },
       "SongRecordRef": {
         "additionalProperties": false,
         "properties": {
@@ -21107,7 +21276,56 @@
             "type": "integer"
           },
           "tempo": {
-            "$ref": "#/components/schemas/TempoDetail"
+            "additionalProperties": false,
+            "properties": {
+              "basis": {
+                "enum": [
+                  "measured",
+                  "declared",
+                  "plan"
+                ],
+                "type": "string"
+              },
+              "measured_bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "mismatch": {
+                "type": "boolean"
+              },
+              "octave": {
+                "type": "boolean"
+              },
+              "plan_bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requested_bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "requested_bpm",
+              "plan_bpm",
+              "measured_bpm",
+              "basis",
+              "mismatch",
+              "octave"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "unmapped": {
             "items": {
@@ -21192,7 +21410,29 @@
             "type": "integer"
           },
           "pick": {
-            "$ref": "#/components/schemas/SongPickRef"
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "enum": [
+                  "pinned",
+                  "ladder",
+                  "stars",
+                  "newest"
+                ],
+                "type": "string"
+              },
+              "take_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "take_id",
+              "source"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "queued_jobs": {
             "format": "int64",
@@ -21248,7 +21488,42 @@
             "type": "array"
           },
           "draft": {
-            "$ref": "#/components/schemas/SongDraft"
+            "additionalProperties": false,
+            "properties": {
+              "group_key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "revision",
+              "label",
+              "group_key"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "events": {
             "items": {
@@ -21296,16 +21571,158 @@
             ]
           },
           "lineage": {
-            "$ref": "#/components/schemas/SongLineage"
+            "additionalProperties": false,
+            "properties": {
+              "children_total": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "generations": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "root_track_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "root_track_id",
+              "generations",
+              "children_total"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "muse": {
-            "$ref": "#/components/schemas/MuseRef"
+            "additionalProperties": false,
+            "properties": {
+              "artist": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "artist"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "pending": {
             "type": "boolean"
           },
           "pick": {
-            "$ref": "#/components/schemas/PickView"
+            "additionalProperties": false,
+            "properties": {
+              "changed_at": {
+                "type": "string"
+              },
+              "evidence": {
+                "description": "mm.pick/1 evidence",
+                "type": "object"
+              },
+              "last_event_id": {
+                "type": "string"
+              },
+              "open_proposals": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "pending": {
+                "type": "boolean"
+              },
+              "pin_ineligible": {
+                "type": "boolean"
+              },
+              "pinned_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pinned_by": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "description": "Principal key (kind:id); \"human\" for the operator as seen by an agent",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "human, device, agent or system",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Display name; \"human\" or \"device\" for agents",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "name"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pinned_take_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "seq": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "source": {
+                "enum": [
+                  "none",
+                  "pinned",
+                  "ladder",
+                  "stars",
+                  "newest"
+                ],
+                "type": "string"
+              },
+              "take_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "take_id",
+              "source",
+              "pin_ineligible",
+              "changed_at",
+              "last_event_id",
+              "seq",
+              "pending"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "proposals": {
             "items": {
@@ -21893,8 +22310,41 @@
             "$ref": "#/components/schemas/JudgmentCounters"
           },
           "library_model": {
-            "$ref": "#/components/schemas/LibraryModel",
-            "description": "Songs, Muses and Sessions; null on a pre-L1 schema"
+            "additionalProperties": false,
+            "description": "Songs, Muses and Sessions; null on a pre-L1 schema",
+            "properties": {
+              "muses": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "pending": {
+                "description": "Entries waiting in the provenance queue",
+                "format": "int64",
+                "type": "integer"
+              },
+              "sessions": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "songs": {
+                "$ref": "#/components/schemas/SongStateCounts"
+              },
+              "taxonomy_version": {
+                "description": "Newest Sound taxonomy version; 0 when none exists yet",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "songs",
+              "sessions",
+              "taxonomy_version",
+              "pending"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "loudness": {
             "$ref": "#/components/schemas/LoudnessStats"
@@ -22557,7 +23007,30 @@
             "type": "boolean"
           },
           "ladder": {
-            "$ref": "#/components/schemas/TakeLadder"
+            "additionalProperties": false,
+            "properties": {
+              "n_duels": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "sd": {
+                "format": "double",
+                "type": "number"
+              },
+              "u": {
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "u",
+              "sd",
+              "n_duels"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "lossy": {
             "type": "boolean"
@@ -22592,7 +23065,31 @@
             "type": "string"
           },
           "tempo": {
-            "$ref": "#/components/schemas/TakeTempo"
+            "additionalProperties": false,
+            "properties": {
+              "measured_bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requested_bpm": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "requested_bpm",
+              "measured_bpm"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "title": {
             "type": "string"
@@ -22679,29 +23176,6 @@
         ],
         "type": "object"
       },
-      "TakeLadder": {
-        "additionalProperties": false,
-        "properties": {
-          "n_duels": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "sd": {
-            "format": "double",
-            "type": "number"
-          },
-          "u": {
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "u",
-          "sd",
-          "n_duels"
-        ],
-        "type": "object"
-      },
       "TakePlan": {
         "additionalProperties": false,
         "properties": {
@@ -22763,7 +23237,8 @@
           "task_class": {
             "enum": [
               "turbo",
-              "base"
+              "base",
+              null
             ],
             "type": [
               "string",
@@ -22823,30 +23298,6 @@
           "from_s",
           "to_s",
           "clip_sha256"
-        ],
-        "type": "object"
-      },
-      "TakeTempo": {
-        "additionalProperties": false,
-        "properties": {
-          "measured_bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "requested_bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "requested_bpm",
-          "measured_bpm"
         ],
         "type": "object"
       },
@@ -23585,55 +24036,6 @@
         ],
         "type": "object"
       },
-      "TempoDetail": {
-        "additionalProperties": false,
-        "properties": {
-          "basis": {
-            "enum": [
-              "measured",
-              "declared",
-              "plan"
-            ],
-            "type": "string"
-          },
-          "measured_bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "mismatch": {
-            "type": "boolean"
-          },
-          "octave": {
-            "type": "boolean"
-          },
-          "plan_bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "requested_bpm": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "requested_bpm",
-          "plan_bpm",
-          "measured_bpm",
-          "basis",
-          "mismatch",
-          "octave"
-        ],
-        "type": "object"
-      },
       "TermCount": {
         "additionalProperties": false,
         "properties": {
@@ -23714,7 +24116,70 @@
         "additionalProperties": false,
         "properties": {
           "adherence": {
-            "$ref": "#/components/schemas/TierBAdherence"
+            "additionalProperties": false,
+            "properties": {
+              "basis": {
+                "examples": [
+                  "coarse"
+                ],
+                "type": "string"
+              },
+              "key_relation": {
+                "enum": [
+                  "exact",
+                  "relative",
+                  "different",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "melody_chroma": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sections": {
+                "items": {
+                  "$ref": "#/components/schemas/TierBAdherenceSection"
+                },
+                "type": "array"
+              },
+              "tempo_ratio": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "timing_source": {
+                "examples": [
+                  "measured"
+                ],
+                "type": "string"
+              },
+              "transpose_mode": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "basis",
+              "melody_chroma",
+              "transpose_mode",
+              "tempo_ratio",
+              "key_relation",
+              "timing_source",
+              "sections"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "artifact": {
             "$ref": "#/components/schemas/TierBArtifact"
@@ -23733,7 +24198,48 @@
             ]
           },
           "diction": {
-            "$ref": "#/components/schemas/TierBDiction"
+            "additionalProperties": false,
+            "properties": {
+              "overall": {
+                "$ref": "#/components/schemas/TierBDictionOverall"
+              },
+              "sections": {
+                "description": "At most 30, in song order",
+                "items": {
+                  "$ref": "#/components/schemas/TierBSection"
+                },
+                "type": "array"
+              },
+              "worst_section": {
+                "additionalProperties": false,
+                "properties": {
+                  "cer": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "cer"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "overall",
+              "sections",
+              "worst_section"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "flags": {
             "items": {
@@ -23808,89 +24314,6 @@
         ],
         "type": "object"
       },
-      "TierBASRModel": {
-        "additionalProperties": false,
-        "properties": {
-          "compute_type": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "sha256": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "sha256",
-          "compute_type"
-        ],
-        "type": "object"
-      },
-      "TierBAdherence": {
-        "additionalProperties": false,
-        "properties": {
-          "basis": {
-            "examples": [
-              "coarse"
-            ],
-            "type": "string"
-          },
-          "key_relation": {
-            "enum": [
-              "exact",
-              "relative",
-              "different",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "melody_chroma": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "sections": {
-            "items": {
-              "$ref": "#/components/schemas/TierBAdherenceSection"
-            },
-            "type": "array"
-          },
-          "tempo_ratio": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "timing_source": {
-            "examples": [
-              "measured"
-            ],
-            "type": "string"
-          },
-          "transpose_mode": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "basis",
-          "melody_chroma",
-          "transpose_mode",
-          "tempo_ratio",
-          "key_relation",
-          "timing_source",
-          "sections"
-        ],
-        "type": "object"
-      },
       "TierBAdherenceSection": {
         "additionalProperties": false,
         "properties": {
@@ -23956,30 +24379,6 @@
         "required": [
           "sha256",
           "bytes"
-        ],
-        "type": "object"
-      },
-      "TierBDiction": {
-        "additionalProperties": false,
-        "properties": {
-          "overall": {
-            "$ref": "#/components/schemas/TierBDictionOverall"
-          },
-          "sections": {
-            "description": "At most 30, in song order",
-            "items": {
-              "$ref": "#/components/schemas/TierBSection"
-            },
-            "type": "array"
-          },
-          "worst_section": {
-            "$ref": "#/components/schemas/TierBWorstSection"
-          }
-        },
-        "required": [
-          "overall",
-          "sections",
-          "worst_section"
         ],
         "type": "object"
       },
@@ -24055,33 +24454,69 @@
         ],
         "type": "object"
       },
-      "TierBModel": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "sha256": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "sha256"
-        ],
-        "type": "object"
-      },
       "TierBModels": {
         "additionalProperties": false,
         "properties": {
           "asr": {
-            "$ref": "#/components/schemas/TierBASRModel"
+            "additionalProperties": false,
+            "properties": {
+              "compute_type": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "sha256",
+              "compute_type"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "pitch": {
-            "$ref": "#/components/schemas/TierBModel"
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "separator": {
-            "$ref": "#/components/schemas/TierBModel"
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -24209,23 +24644,6 @@
           "asr_s",
           "transcribe_s",
           "total_s"
-        ],
-        "type": "object"
-      },
-      "TierBWorstSection": {
-        "additionalProperties": false,
-        "properties": {
-          "cer": {
-            "format": "double",
-            "type": "number"
-          },
-          "label": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "label",
-          "cer"
         ],
         "type": "object"
       },
@@ -26043,12 +26461,7 @@
       "TransformParamCap": {
         "additionalProperties": false,
         "properties": {
-          "default": {
-            "type": [
-              "",
-              "null"
-            ]
-          },
+          "default": {},
           "enum": {
             "items": {
               "type": "string"

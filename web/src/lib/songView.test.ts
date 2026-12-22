@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
-  MAX_PENDING_REFETCH,
-  PENDING_REFETCH_MS,
+  FAST_PENDING_REFETCH,
   acceptProposalRequest,
   dismissProposalRequest,
   eventText,
+  followPending,
   orderTakes,
   pendingDelay,
   pinAction,
+  rebaseSongEdit,
   selectForDuel,
+  songActionsKey,
+  songEditPatch,
+  startSongEdit,
   tempoText,
   type TakeLike,
 } from "./songView";
@@ -47,13 +51,153 @@ describe("selectForDuel", () => {
 });
 
 describe("pendingDelay", () => {
-  test("1.5 s, at most three refetches, only while pending", () => {
-    expect(PENDING_REFETCH_MS).toBe(1500);
-    expect(MAX_PENDING_REFETCH).toBe(3);
-    expect(pendingDelay(true, 0)).toBe(1500);
-    expect(pendingDelay(true, 2)).toBe(1500);
-    expect(pendingDelay(true, 3)).toBeNull();
-    expect(pendingDelay(false, 0)).toBeNull();
+  /** When each refetch of a page starts, in ms, if the server answers `pending` until `settledAt`. */
+  function refetches(settledAt: number, limit?: number): number[] {
+    const at: number[] = [];
+    let now = 0;
+    for (;;) {
+      const wait = pendingDelay(now < settledAt, at.length, limit);
+      if (wait === null) return at;
+      now += wait;
+      at.push(now);
+    }
+  }
+
+  test("a page that is not pending is not refetched", () => {
+    expect(refetches(0)).toEqual([]);
+  });
+  test("a quick settle is seen within 1.5 s", () => {
+    expect(refetches(1000)).toEqual([1500]);
+    expect(refetches(4000)).toEqual([1500, 3000, 4500]);
+  });
+  test("a slow settle is followed to its end, 5 s apart", () => {
+    expect(refetches(12_000)).toEqual([1500, 3000, 4500, 9500, 14_500]);
+    expect(refetches(5 * 60_000).at(-1)).toBeGreaterThanOrEqual(5 * 60_000);
+  });
+  test("a stuck queue is given up after about 15 minutes", () => {
+    const end = refetches(Infinity).at(-1) ?? 0;
+    expect(end).toBeGreaterThan(14 * 60_000);
+    expect(end).toBeLessThanOrEqual(15 * 60_000);
+  });
+  test("a page can stop after the quick refetches", () => {
+    expect(refetches(Infinity, FAST_PENDING_REFETCH)).toEqual([1500, 3000, 4500]);
+  });
+});
+
+describe("followPending", () => {
+  /** A page whose view settles after `settledAfter` refetches; the first `failing` ones fail and leave the view as it was. */
+  function page(settledAfter: number, failing = 0) {
+    const ac = new AbortController();
+    const seen = { loads: 0, sleeps: [] as number[] };
+    let pending = true;
+    const deps = {
+      pending: () => pending,
+      load: async () => {
+        seen.loads++;
+        if (seen.loads > failing && seen.loads >= settledAfter) pending = false;
+      },
+      sleep: async (ms: number) => {
+        seen.sleeps.push(ms);
+      },
+      signal: ac.signal,
+    };
+    return { ac, seen, deps };
+  }
+
+  test("refetches until the view is settled", async () => {
+    const p = page(5);
+    await followPending(p.deps);
+    expect(p.seen).toEqual({ loads: 5, sleeps: [1500, 1500, 1500, 5000, 5000] });
+  });
+  test("a view that is not pending is left alone", async () => {
+    const p = page(1);
+    await followPending({ ...p.deps, pending: () => false });
+    expect(p.seen).toEqual({ loads: 0, sleeps: [] });
+  });
+  test("a failed refetch does not end it", async () => {
+    const p = page(1, 2);
+    await followPending(p.deps);
+    expect(p.seen.loads).toBe(3);
+  });
+  test("a queue that never settles is given up", async () => {
+    const p = page(Infinity);
+    await followPending(p.deps);
+    expect(p.seen.loads).toBe(180);
+  });
+  test("leaving during the pause means no further refetch", async () => {
+    const p = page(Infinity);
+    await followPending({ ...p.deps, sleep: async () => p.ac.abort() });
+    expect(p.seen.loads).toBe(0);
+  });
+  test("leaving during a refetch means no further pause", async () => {
+    const p = page(Infinity);
+    await followPending({
+      ...p.deps,
+      load: async () => {
+        p.seen.loads++;
+        p.ac.abort();
+      },
+    });
+    expect(p.seen).toEqual({ loads: 1, sleeps: [1500] });
+  });
+});
+
+describe("Song edit", () => {
+  const song = (title: string, angle: string | null, revision: number) => ({ title, angle, revision });
+
+  test("nothing changed: nothing to send", () => {
+    expect(songEditPatch(startSongEdit(song("A", null, 3)))).toBeNull();
+    expect(songEditPatch({ ...startSongEdit(song("A", "beta", 3)), title: "  A ", angle: " beta " })).toBeNull();
+    expect(songEditPatch({ ...startSongEdit(song("A", null, 3)), title: "  " })).toBeNull();
+  });
+  test("only the changed fields are sent; an emptied angle is cleared", () => {
+    expect(songEditPatch({ ...startSongEdit(song("A", "beta", 3)), title: " C " })).toEqual({ revision: 3, title: "C" });
+    expect(songEditPatch({ ...startSongEdit(song("A", "beta", 3)), angle: "" })).toEqual({ revision: 3, angle: null });
+  });
+  test("a rename made meanwhile is refused by revision, then kept", () => {
+    // the page keeps loading newer views while the form is open: the form answers for the Song it was opened on
+    let edit = { ...startSongEdit(song("A", null, 3)), angle: "gamma" };
+    expect(songEditPatch(edit)).toEqual({ revision: 3, angle: "gamma" });
+    // the server is at revision 4 with title "B": 409, reload, rebase, save again
+    edit = rebaseSongEdit(edit, song("B", null, 4));
+    expect(edit).toMatchObject({ title: "B", angle: "gamma" });
+    expect(songEditPatch(edit)).toEqual({ revision: 4, angle: "gamma" });
+  });
+  test("an angle filled by a settle, which leaves the revision alone, is not cleared by a title edit", () => {
+    let edit = { ...startSongEdit(song("A", null, 3)), title: "C" };
+    expect(songEditPatch(edit)).toEqual({ revision: 3, title: "C" });
+    edit = rebaseSongEdit(edit, song("A", "alpha", 3));
+    expect(songEditPatch(edit)).toEqual({ revision: 3, title: "C" });
+  });
+  test("a rebase keeps what the user typed", () => {
+    const edit = rebaseSongEdit({ ...startSongEdit(song("A", "beta", 3)), title: "C", angle: "" }, song("B", "delta", 4));
+    expect(songEditPatch(edit)).toEqual({ revision: 4, title: "C", angle: null });
+  });
+});
+
+describe("songActionsKey", () => {
+  const view = {
+    song: { revision: 2 },
+    pending: false,
+    pick: { last_event_id: "e1", pending: false },
+    takes: [{ id: "t1", stars: null as number | null, status: "draft" }],
+    proposals: [{ id: "p1" }],
+  };
+  test("the same view loaded again asks for nothing", () => {
+    expect(songActionsKey(structuredClone(view))).toBe(songActionsKey(view));
+  });
+  test("whatever the actions derive from asks again", () => {
+    const changed = [
+      null,
+      { ...view, song: { revision: 3 } },
+      { ...view, pending: true },
+      { ...view, pick: null },
+      { ...view, pick: { ...view.pick, last_event_id: "e2" } },
+      { ...view, takes: [{ id: "t1", stars: 4, status: "draft" }] },
+      { ...view, takes: [{ id: "t1", stars: null, status: "discarded" }] },
+      { ...view, proposals: [] },
+    ];
+    expect(new Set([view, ...changed].map(songActionsKey)).size).toBe(changed.length + 1);
   });
 });
 

@@ -80,13 +80,13 @@ func scaled(n sql.NullInt64, div float64) *float64 {
 }
 
 // featuresBlock reads the Song's row; nil without one.
-func (s *Service) featuresBlock(ctx context.Context, songID string, pending bool) (*FeaturesBlock, error) {
+func (s *Service) featuresBlock(ctx context.Context, tx *sql.Tx, songID string, pending bool) (*FeaturesBlock, error) {
 	var b FeaturesBlock
 	var bpm, req, meas, energy, keyNum sql.NullInt64
 	var bpmBasis, energyBasis, keyLetter, keyBasis, note sql.NullString
 	var oct int
 	var dur, exp sql.NullFloat64
-	err := s.st.R.QueryRowContext(ctx, `SELECT subject_kind, subject_id, subject_note, bpm_x100, bpm_basis, bpm_requested_x100, bpm_measured_x100, bpm_octave,
+	err := tx.QueryRowContext(ctx, `SELECT subject_kind, subject_id, subject_note, bpm_x100, bpm_basis, bpm_requested_x100, bpm_measured_x100, bpm_octave,
 		energy_x10000, energy_basis, key_num, key_letter, key_basis, duration_s, duration_expected_s FROM song_features WHERE song_id = ?`, songID).Scan(
 		&b.Subject.Kind, &b.Subject.ID, &note, &bpm, &bpmBasis, &req, &meas, &oct, &energy, &energyBasis, &keyNum, &keyLetter, &keyBasis, &dur, &exp)
 	if errors.Is(err, sql.ErrNoRows) {

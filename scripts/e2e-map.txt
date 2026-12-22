@@ -89,7 +89,7 @@ web/src/lib/components/ContextButton.svelte	m2a-context
 web/src/routes/Jobs.svelte	m3-jobs bulk-pods
 web/src/routes/Job.svelte	m3-jobs
 web/src/lib/components/Job*	m3-jobs
-web/src/lib/jobState.ts	m3-jobs
+web/src/lib/jobState.ts	m3-jobs m3-batch bulk-pods
 web/src/routes/Batch.svelte	m3-batch editor-shell desk-w2 desk bulk-pods
 web/src/lib/components/BatchCard.svelte	m3-batch
 web/src/routes/HumanGenerate.svelte	m3-compose m3-variant e2-engine-picker e2-layout ears-check desk-w2 bulk-pods

@@ -127,9 +127,9 @@ func TestTrustMatrix_DeviceCookie(t *testing.T) {
 								t.Fatal("valid cookie cleared")
 							}
 						case !underHuman && state != "absent":
-							// read and rejected: cleared; HTML bounces to /start, API stays 401
-							if seen != "" || !clearsDevice(rec) {
-								t.Fatalf("rejected cookie: seen %q cleared %v", seen, clearsDevice(rec))
+							// read and rejected: kept, so every later request is told too; HTML bounces to /start, API stays 401
+							if seen != "" || clearsDevice(rec) || setsDevice(rec) {
+								t.Fatalf("rejected cookie: seen %q, cookie touched", seen)
 							}
 							if isAPI {
 								if rec.Code != 401 || !strings.Contains(rec.Body.String(), "UNAUTHENTICATED") {

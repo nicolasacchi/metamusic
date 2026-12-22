@@ -223,6 +223,102 @@ describe("player store", () => {
     expect(el.currentTime).toBe(30);
   });
 
+  test("a seek on a restored take that has no media yet replaces the restored position", async () => {
+    const { p, el, flush } = setup();
+    p.restore({ v: 1, queue: ["a"], index: 0, queuedNext: 0, position: 40, trackId: "a", source: null, savedAt: T0 });
+    await flush();
+    p.seek(120);
+    expect(p.state.current).toBe(120);
+    expect(p.state.restored).toBe(120); // the "Resume ... at" label
+    p.resume();
+    await flush();
+    el.readyState = 1;
+    el.duration = 300;
+    el.currentTime = 0;
+    el.emit("loadedmetadata");
+    expect(el.currentTime).toBe(120);
+    expect(p.state.current).toBe(120);
+  });
+
+  test("a seek while the next take's links are fetched is for that take, not for the source still loaded", async () => {
+    const { p, el, flush } = setup();
+    p.play("a", ["a", "b"]);
+    await flush();
+    el.readyState = 1;
+    el.duration = 10;
+    el.emit("loadedmetadata");
+    el.currentTime = 3;
+    p.play("b", ["a", "b"], { startAt: 40 });
+    p.seek(120);
+    expect(p.state.current).toBe(120); // not cut to the 10 s of "a"
+    expect(el.currentTime).toBe(3);
+    await flush();
+    el.duration = 300;
+    el.currentTime = 0;
+    el.emit("loadedmetadata");
+    expect(el.currentTime).toBe(120);
+  });
+
+  for (const at of [0, 42]) {
+    test(`a seek while a failed link is minted again wins over the position of the error (${at} s)`, async () => {
+      const { p, el, flush } = setup();
+      p.play("a");
+      await flush();
+      el.readyState = 1;
+      el.duration = 300;
+      el.emit("loadedmetadata");
+      el.currentTime = at;
+      el.fail(2);
+      p.seek(120);
+      await flush();
+      el.currentTime = 0;
+      el.emit("loadedmetadata");
+      expect(el.currentTime).toBe(120);
+    });
+  }
+
+  for (const [name, code, afterMs, paused] of [
+    ["an aborted fetch is reloaded", 1, 13 * 3600_000, true],
+    ["the MP3 fallback's links are fetched", 4, 12 * 3600_000 - 60_000, false],
+  ] as const) {
+    test(`a seek while ${name} wins over an error at 0 s`, async () => {
+      const { p, el, flush, advance } = setup();
+      p.play("a");
+      await flush();
+      el.readyState = 1;
+      el.duration = 300;
+      el.emit("loadedmetadata");
+      if (paused) p.pause();
+      advance(afterMs); // the cached link is too old: a new one is fetched
+      el.fail(code);
+      p.seek(120);
+      await flush();
+      el.currentTime = 0;
+      el.emit("loadedmetadata");
+      expect(el.currentTime).toBe(120);
+    });
+  }
+
+  for (const [name, stop] of [
+    ["a pause", (p: Player) => p.pause()],
+    ["a duel that takes the audio", (p: Player) => void p.acquireFocus("duel")],
+  ] as const) {
+    test(`${name} while a failed link is minted again is kept`, async () => {
+      const { p, el, flush } = setup();
+      p.play("a");
+      await flush();
+      el.emit("playing");
+      el.log.length = 0;
+      el.failChromium(2);
+      stop(p);
+      await flush();
+      expect(el.src).toBe("/media/a.flac?exp=1");
+      expect(el.log).not.toContain("play");
+      expect(el.paused).toBe(true);
+      expect(p.playIntent).toBe(false);
+    });
+  }
+
   test("a start position survives the old source's metadata while the new links are fetched", async () => {
     const { p, el, flush } = setup();
     p.play("a");

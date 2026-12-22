@@ -57,26 +57,40 @@ func PairingHandler(o PairingOptions) http.Handler {
 			SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
 	}
 
+	// liveDevice reports whether the browser is a paired device now (re-issuing the cookie when its expiry slid). The error is
+	// a check that failed, set only when no cookie was valid: that device may be live.
+	liveDevice := func(w http.ResponseWriter, r *http.Request) (bool, error) {
+		var failed error
+		for i, c := range r.CookiesNamed(DeviceCookie) {
+			if i >= maxSessionCookies {
+				break
+			}
+			_, slid, err := o.Devices.verify(r.Context(), c.Value)
+			if err == nil {
+				if slid {
+					http.SetCookie(w, deviceCookie(c.Value, int(DeviceTTL.Seconds()), secure))
+				}
+				return true, nil
+			}
+			if !errors.Is(err, ErrInvalidDevice) {
+				failed = err
+			}
+		}
+		return false, failed
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /start", func(w http.ResponseWriter, r *http.Request) {
+		// Before ?expired=1: the URL outlives what it reports (Back, another tab paired this browser again), and telling a
+		// live device that its session ended would be false.
+		if live, _ := liveDevice(w, r); live {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
 		if r.URL.Query().Get("expired") == "1" {
 			http.SetCookie(w, startCk("", -1))
 			writePage(w, http.StatusOK, "sign in", expiredNoticeChooser())
 			return
-		}
-		if o.Devices != nil {
-			for i, c := range r.CookiesNamed(DeviceCookie) {
-				if i >= maxSessionCookies {
-					break
-				}
-				if _, slid, err := o.Devices.verify(r.Context(), c.Value); err == nil {
-					if slid {
-						http.SetCookie(w, deviceCookie(c.Value, int(DeviceTTL.Seconds()), secure))
-					}
-					http.Redirect(w, r, "/", http.StatusFound)
-					return
-				}
-			}
 		}
 		if o.Cfg.AuthMode == "local" && o.Sessions != nil {
 			for i, c := range r.CookiesNamed(CookieName(secure)) {
@@ -96,7 +110,20 @@ func PairingHandler(o PairingOptions) http.Handler {
 		writePage(w, http.StatusOK, "sign in", chooser(""))
 	})
 	mux.Handle("POST /start", cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The page may be stale: a browser paired again since then keeps its device.
+		live, err := liveDevice(w, r)
+		if err != nil {
+			slog.Error("device verification failed", "err", err)
+			writePage(w, http.StatusInternalServerError, "sign in", chooser(`<p role="alert">Server error.</p>`))
+			return
+		}
+		if live {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 		http.SetCookie(w, startCk("sso", int(startCookieAge.Seconds())))
+		// The edge routes any request with a device cookie past the sign-in, so choosing to sign in drops a dead one.
+		http.SetCookie(w, deviceCookie("", -1, secure))
 		http.Redirect(w, r, ssoTarget, http.StatusSeeOther)
 	})))
 	mux.HandleFunc("GET /pair", func(w http.ResponseWriter, r *http.Request) {
