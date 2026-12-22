@@ -1,5 +1,5 @@
 // matrix: @mobile because it covers the human pages (tokens, pairing and devices) the operator uses from the phone (pairing tests run on chrome only at run time)
-import { expect, test, type Browser, type BrowserContext } from "./fixtures";
+import { expect, test, type Browser, type BrowserContext, type Page } from "./fixtures";
 import { openNav, trackByTitle, uniq } from "./helpers";
 
 // Contexts inherit the project's `use` options, proxy identity headers included, unless overridden.
@@ -8,9 +8,22 @@ async function plainContext(browser: Browser, baseURL: string): Promise<BrowserC
   return browser.newContext({ extraHTTPHeaders: {}, baseURL });
 }
 
+const pathOf = (r: { url(): string }) => new URL(r.url()).pathname;
+
+/** Holds the page's calls to `path` until release(): a request still in flight while the device is being revoked. */
+async function holdCalls(page: Page, path: string) {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route((u) => u.pathname === path, async (r) => {
+    await gate;
+    await r.continue();
+  });
+  return { asked: page.waitForRequest((r) => pathOf(r) === path), release };
+}
+
 const me = (ctx: BrowserContext) => ctx.request.get("/api/me").then((r) => r.json() as Promise<{ kind: string; name: string }>);
 
-async function mintCode(page: import("./fixtures").Page, name: string): Promise<string> {
+async function mintCode(page: Page, name: string): Promise<string> {
   await page.goto("/human/devices");
   await page.getByTestId("pairing-name").fill(name);
   await page.getByTestId("pairing-create").click();
@@ -102,8 +115,17 @@ test.describe("pairing", () => {
       await dev.goto("/human/tokens");
       await expect(dev.getByTestId("token-form")).toHaveCount(0);
 
-      // "Unpair this browser" calls revoke_own_device and goes to /start
+      // "Unpair this browser" calls revoke_own_device and goes to /start, also when a call the page still had in flight is
+      // refused while /start is loading
+      const late = await holdCalls(dev, "/api/device-profiles");
       await dev.goto("/settings");
+      await late.asked;
+      const refused = dev.waitForResponse((r) => pathOf(r) === "/api/device-profiles");
+      await dev.route((u) => u.pathname === "/start", async (r) => {
+        late.release();
+        expect((await refused).status()).toBe(401);
+        await r.continue();
+      });
       await dev.getByTestId("unpair").click();
       await expect(dev).toHaveURL(/\/start/);
       await expect(dev.getByRole("link", { name: "Pair this device" })).toBeVisible();
@@ -113,13 +135,15 @@ test.describe("pairing", () => {
     }
   });
 
-  test("revoking a device from /human/devices sends its next navigation to /start?expired=1", async ({ page, browser, baseURL }) => {
+  test("revoking a device from /human/devices sends its open page and its next navigation to /start?expired=1", async ({ page, browser, baseURL }) => {
     const name = uniq("e2e-lost");
     const code = await mintCode(page, name);
     const ctx = await plainContext(browser, baseURL ?? "");
     try {
       const dev = await pairWith(ctx, code);
+      const late = await holdCalls(dev, "/api/library/facets");
       await dev.goto("/library");
+      await late.asked;
       expect((await me(ctx)).kind).toBe("device");
 
       await page.goto("/human/devices");
@@ -129,9 +153,16 @@ test.describe("pairing", () => {
       await row.getByTestId("device-revoke").click();
       await expect(row).toContainText("revoked");
 
-      await dev.goto("/");
+      // the open page finds out from its own background call and leaves by itself: the spec must not navigate it as well
+      late.release();
       await expect(dev).toHaveURL(/\/start\?expired=1/);
       await expect(dev.getByRole("status")).toContainText("session ended");
+
+      // a navigation in another tab, after that call was refused, ends there too
+      const tab = await ctx.newPage();
+      await tab.goto("/");
+      await expect(tab).toHaveURL(/\/start\?expired=1/);
+      await expect(tab.getByRole("status")).toContainText("session ended");
     } finally {
       await ctx.close();
     }

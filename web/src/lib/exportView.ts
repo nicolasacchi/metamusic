@@ -3,6 +3,7 @@
 import type { createApi } from "../api/client";
 import { idempotentAction } from "../api/idem";
 import type { components } from "../api/schema";
+import type { Session } from "../api/session";
 
 type Api = ReturnType<typeof createApi>;
 type Export = components["schemas"]["Export"];
@@ -323,9 +324,9 @@ export async function copyContext(api: Api, trackId: string, clipboard: Clipboar
 // ---- unpair -------------------------------------------------------------------------------------
 
 /** revoke_own_device, then a full-page navigation to the chooser (the cookie is gone). */
-export async function unpairBrowser(api: Api, assign: (url: string) => void): Promise<boolean> {
-  const r = await api.POST("/api/devices/self/revoke");
-  if (!r.data) return false;
-  assign("/start");
-  return true;
+export function unpairBrowser(api: Api, session: Session, assign: (url: string) => void): Promise<boolean> {
+  return session.end(
+    async () => (await api.POST("/api/devices/self/revoke")).data !== undefined,
+    () => assign("/start"),
+  );
 }

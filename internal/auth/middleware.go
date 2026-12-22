@@ -168,8 +168,10 @@ func proxyPrincipal(r *http.Request, cfg config.Config, sec config.Secrets) (Pri
 // Middleware resolves the request principal per the C3 table. devices may be
 // nil (device auth disabled); callers pass a nil interface, never a typed-nil
 // *DeviceStore. Rows 6 and 7 of the C26 table are the device cookie: it is
-// read only on UI-class paths outside /human/, and only a cookie that was read
-// and rejected is cleared.
+// read only on UI-class paths outside /human/. A rejected cookie is refused on
+// every request but not cleared here: clearing it on whichever request came
+// first would leave the next navigation (or another tab) without the reason and
+// off the expired start page. Signing in (POST /start) or pairing again ends it.
 func Middleware(cfg config.Config, sec config.Secrets, v Verifiers) func(http.Handler) http.Handler {
 	tokens, sessions, devices := v.Tokens, v.Sessions, v.Devices
 	resource := strings.TrimRight(cfg.PublicURL, "/") + "/.well-known/oauth-protected-resource/mcp"
@@ -269,11 +271,10 @@ func Middleware(cfg config.Config, sec config.Secrets, v Verifiers) func(http.Ha
 				}
 			}
 			if !ok {
-				if rejectedDevice {
-					http.SetCookie(w, deviceCookie("", -1, secure))
-				}
 				isAPI := strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/human/api/")
 				switch {
+				case isAPI && rejectedDevice:
+					problem.Write(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required", map[string]any{"reason": "device_session_ended"})
 				case isAPI:
 					unauthenticated(w, false)
 				case rejectedDevice:
