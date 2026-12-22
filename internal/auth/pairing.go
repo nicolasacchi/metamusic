@@ -97,6 +97,8 @@ func PairingHandler(o PairingOptions) http.Handler {
 	})
 	mux.Handle("POST /start", cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, startCk("sso", int(startCookieAge.Seconds())))
+		// The edge routes any request with a device cookie past the sign-in, so choosing to sign in drops it.
+		http.SetCookie(w, deviceCookie("", -1, secure))
 		http.Redirect(w, r, ssoTarget, http.StatusSeeOther)
 	})))
 	mux.HandleFunc("GET /pair", func(w http.ResponseWriter, r *http.Request) {

@@ -248,7 +248,7 @@ func TestDeviceOps(t *testing.T) {
 		t.Fatalf("second revoke: %d", r.Status)
 	}
 	html := phone.Do(t, "GET", "/", nil)
-	if html.Status != 303 || html.Header.Get("Location") != "/start?expired=1" || !strings.Contains(strings.Join(html.Header.Values("Set-Cookie"), ";"), "mm_dev=;") {
+	if html.Status != 303 || html.Header.Get("Location") != "/start?expired=1" || strings.Contains(strings.Join(html.Header.Values("Set-Cookie"), ";"), "mm_dev=") {
 		t.Fatalf("revoked device HTML: %d %v", html.Status, html.Header)
 	}
 	if r := phone.Do(t, "GET", "/api/me", nil); r.Status != 401 {
