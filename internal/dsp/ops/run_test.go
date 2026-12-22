@@ -133,7 +133,7 @@ func TestRun_Dispatch(t *testing.T) {
 		t.Errorf("unknown kind: %v", err)
 	}
 	for _, kind := range Kinds() {
-		j := d5Job(t, kind)
+		j := d5StreamJob(t, kind)
 		raw, _, _ := Lookup(kind)
 		in := RunIn{Rate: j.Rate, Params: j.Params, Alignment: j.Alignment, Seed: j.Seed, TargetLUFS: j.TargetLUFS, RefLUFS: j.RefLUFS, Meter: &dsp.Meter{}}
 		for _, x := range j.Inputs {
@@ -157,11 +157,11 @@ func TestRun_Dispatch(t *testing.T) {
 func TestRun_Deterministic(t *testing.T) {
 	d4SkipHeavy(t)
 	for _, kind := range Kinds() {
-		a, _, err := Run(context.Background(), d5Job(t, kind))
+		a, _, err := Run(context.Background(), d5StreamJob(t, kind))
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _, _ := Run(context.Background(), d5Job(t, kind))
+		b, _, _ := Run(context.Background(), d5StreamJob(t, kind))
 		if d5Hash(t, a) != d5Hash(t, b) {
 			t.Errorf("%s: two runs differ", kind)
 		}
