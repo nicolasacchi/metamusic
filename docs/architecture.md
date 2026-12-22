@@ -575,8 +575,8 @@ no R2 bucket is configured, and the capabilities `agent` and `fallback` are clos
   agent's own figure is diagnostic.
 - **The lifecycle.** One loop (`pods/lifecycle.go`, wired in `internal/app/bulk.go`) is the only writer of pod states (`pods`, `pod_assignments`,
   `pod_events`, migration `0028_pods`; `pod_safety_log` is append-only). It creates a pod only inside an armed window, with the key present and a pod batch
-  waiting, and watches it with one `GetPod` per pass (one more in the pass that finds a stopping pod past its dead-man bound, to see whether it is gone before
-  tripping). The pod ends by the server (idle, the batch has no unfinished job, the window is over, the absolute
+  waiting, and watches it with one `GetPod` per pass (one more in the pass that finds a pod past its dead-man bound whose ending began before that bound, to
+  see whether it is gone before tripping). The pod ends by the server (idle, the batch has no unfinished job, the window is over, the absolute
   deadline, a boot timeout, an orphan with no poll, a price above the frozen one), by its own watchdog (the absolute deadline in its environment and a
   dead-man on failed polls, `worker/src/mmworker/watchdog.py`) through the Terminator (DELETE, then the actions `terminate` and `stop`, then exit), and as a
   last resort by the operator. A name sweep every minute deletes any `mm-*` pod that has no live row and trips `pod_unknown`. Trips are M3's `actOnTrips`
