@@ -86,25 +86,36 @@ func (l *Lifecycle) checkTrips(ctx context.Context, row Row) (gone bool, err err
 		base = row.RunningSeenAt
 	}
 	if base != nil && !now.Before(base.Add(l.o.Deadman+time.Minute)) {
-		return l.deadman(ctx, row)
+		return l.deadman(ctx, row, base.Add(l.o.Deadman+time.Minute))
 	}
 	return false, nil
 }
 
-// deadman opens pod_deadman for a terminating or orphaned pod whose bound has passed, unless the pod is proven gone now (gone). The trip
-// says that the agent's dead-man and the server's DELETE are both unproven (C396.3), and the bound also passes while the app itself is
-// away (a restart, an outage): the pod's own dead-man has then ended it, and one read proves it. The read comes before this pass's DELETE,
-// so a pod that is still listed (its dead-man failed) trips, and so does one whose fate cannot be read.
-func (l *Lifecycle) deadman(ctx context.Context, row Row) (gone bool, err error) {
+// deadman opens pod_deadman for a terminating or orphaned pod whose bound has passed, unless the pod is proven to have been gone by then
+// (gone). The trip says that the agent's dead-man and the server's DELETE are both unproven (C396.3). Two cases:
+//
+//   - The loop began to end the pod at or after the bound (EndedLiveSince): it was still held for live then and read as listed in that
+//     pass, so it outlived its dead-man. Its absence now is the work of the loop's DELETE and proves nothing: the trip stands. (A pod
+//     whose create was interrupted has no id to read and trips in either case.)
+//   - The loop began to end it before the bound and the bound passed with no pass (the app itself was away: a restart, an outage). One
+//     read decides, before this pass's DELETE: found gone, the stop, the DELETE or the pod's own dead-man ended it and that is no trip;
+//     still listed, or unreadable, it trips.
+func (l *Lifecycle) deadman(ctx context.Context, row Row, bound time.Time) (gone bool, err error) {
 	if l.tripKnown(row.ID, TripDeadman) {
 		return false, nil
 	}
-	_, gone, err = l.observe(ctx, row)
-	switch {
-	case errors.Is(err, store.ErrLeaseLost), errors.Is(err, store.ErrLeaseShort):
-		return false, err // nothing was read: the next pass decides
-	case err == nil && gone:
-		return true, nil
+	late, err := EndedLiveSince(ctx, l.o.Store.R, row.ID, bound)
+	if err != nil {
+		return false, err
+	}
+	if !late {
+		_, gone, err = l.observe(ctx, row)
+		switch {
+		case errors.Is(err, store.ErrLeaseLost), errors.Is(err, store.ErrLeaseShort):
+			return false, err // nothing was read: the next pass decides
+		case err == nil && gone:
+			return true, nil
+		}
 	}
 	return false, l.trip(ctx, row.ID, TripDeadman, map[string]any{"pod": row.Name, "state": row.State})
 }
@@ -244,9 +255,15 @@ func (l *Lifecycle) restart(ctx context.Context, row Row) error {
 //
 // Soon claimable is a queued job whose next_attempt_at lies within IdleS of now, on either side. One that has been claimable for a whole
 // IdleS while the pod sat idle is not being claimed: the runner is held by something the pod cannot wait out inside its reserve (an
-// ambiguous attempt left by a runner crash keeps the backend's one worker slot until its upload window closes, hours later). The
-// pod_overhead reserve covers one IdleS of idling (C393.1), so such a pod stops like any idle one; the take, once it is submitted, gets
-// the batch's re-creation.
+// ambiguous attempt left by a runner crash keeps the backend's one worker slot until its upload window closes, hours later). Such a pod
+// stops like any idle one; the take, once it is submitted, gets the batch's re-creation.
+//
+// The bound: the pod stops IdleS after it went idle, or IdleS after the last queued job it waited for became claimable, whichever is
+// later. Waiting up to 2 x IdleS for a job that is then claimed is the look-ahead of C396.3; a job that is never claimed adds one IdleS,
+// so a single job holds an idle pod at most 3 x IdleS (due 2 x IdleS after the pod went idle), and jobs due at staggered times each
+// extend it again. pod_overhead (C393.1) holds one IdleS; the rest comes out of SlackS, then out of what the pod left of BootS, K and
+// the overrun term. 3 x 120 s fits 120 + 300 s at the defaults. It does not fit with MM_POD_IDLE_S large against MM_POD_SLACK_S (600
+// and 60: up to 1800 s idle against 660 s), where such a wait can settle an excess; no configuration rule ties the two (C390.2).
 func (l *Lifecycle) stopReason(ctx context.Context, row Row, st provider.State) string {
 	now := l.now()
 	switch {
@@ -445,7 +462,7 @@ func (l *Lifecycle) findByName(ctx context.Context, name string) (string, error)
 
 // vanished handles a pod found gone while it was still believed to run: it ends through terminating, with its takes lost.
 func (l *Lifecycle) vanished(ctx context.Context, row Row, code string) error {
-	if err := l.toTerminating(ctx, row, code, "gone_unexpectedly", nil, false); err != nil {
+	if err := l.toTerminating(ctx, row, code, EventGoneUnexpectedly, nil, false); err != nil {
 		return err
 	}
 	row.State = StateTerminating

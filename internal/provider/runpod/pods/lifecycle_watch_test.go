@@ -130,6 +130,8 @@ func TestReconcilePods_IdleStopsWhenQueuedJobsStayUnclaimed(t *testing.T) {
 	}{
 		{"claimable since before the pod was ready", -10 * time.Minute, 100 * time.Second, 160 * time.Second},
 		{"claimable 90 s after the pod was ready", 90 * time.Second, 200 * time.Second, 240 * time.Second},
+		// the longest one job holds an idle pod: due at the edge of the look-ahead (2 x IdleS), then IdleS unclaimed
+		{"claimable 240 s after the pod was ready", 240 * time.Second, 340 * time.Second, 380 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -497,6 +499,63 @@ func TestReconcilePods_DeadmanTripAfterAnOutage(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("trips %v, want pod_deadman", r.tripped())
+			}
+		})
+	}
+}
+
+// A pod the loop still held for live at or after the bound was read as listed there: it outlived its dead-man. The loop's own DELETE then
+// removes it, and the next pass finding it gone proves that DELETE, not the dead-man: the trip stands.
+func TestReconcilePods_DeadmanTripForAPodEndedPastTheBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state string        // the state the pass that ends the pod leaves it in
+		end   func(r *lrig) // drives the pod through that pass
+	}{
+		{"ready through a 15 minute outage, still listed on return", pods.StateOrphaned, func(r *lrig) {
+			r.walkToReady()
+			r.clk.Advance(15 * time.Minute) // no pass and no poll: the app is away, and the pod's dead-man (10 min) does not end it
+			r.tick()
+		}},
+		{"the same, and the DELETE answers an error but takes effect", pods.StateOrphaned, func(r *lrig) {
+			r.walkToReady()
+			r.clk.Advance(15 * time.Minute)
+			r.api.deleteErr = errors.New("gateway timeout")
+			_ = r.l.Tick(context.Background()) // the failed DELETE is an error of the pass, and no delete_sent is recorded
+			r.api.deleteErr = nil
+			r.api.vanish(1)
+		}},
+		{"running and never polling, still listed at the boot timeout", pods.StateTerminating, func(r *lrig) {
+			r.tick()
+			r.api.setStatus(1, pods.StatusRunning)
+			for range 20 { // 1200 s: before the first poll only the boot timeout applies, at create + BootS + 60 s
+				r.step(time.Minute)
+			}
+			if row := r.row(r.batchID, 1, 1); row.State != pods.StateBooting || len(r.tripped()) != 0 {
+				t.Fatalf("state %s trips %v before the boot timeout, want booting and none", row.State, r.tripped())
+			}
+			r.step(time.Minute)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLRig(t)
+			r.queue()
+			tc.end(r)
+			if row := r.row(r.batchID, 1, 1); row.State != tc.state || r.api.nDeletes() != 1 {
+				t.Fatalf("state %s deletes %d, want %s and one DELETE (events %s)", row.State, r.api.nDeletes(), tc.state, r.events(row.ID))
+			}
+			r.step(10 * time.Second) // the DELETE worked: the pod is found gone
+			if row := r.row(r.batchID, 1, 1); row.State != pods.StateTerminated {
+				t.Fatalf("state %s, want terminated (events %s)", row.State, r.events(row.ID))
+			}
+			found := false
+			for _, x := range r.tripped() {
+				found = found || x == "pod_deadman"
+			}
+			if !found {
+				t.Errorf("trips %v, want pod_deadman: the pod was still listed after its dead-man bound", r.tripped())
 			}
 		})
 	}
