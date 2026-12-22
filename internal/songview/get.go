@@ -32,13 +32,13 @@ func notFound(id string, pending bool) error {
 // resolve maps the id of a Get call to a Song id (C90.6): a Song id as is, a draft id to its live Song (else the
 // Song that owns its fulfilling root), a take id through the take mapping. An unknown id is 404; details.pending
 // says the draft or take exists but its provenance key is still queued.
-func (s *Service) resolve(ctx context.Context, by, id string) (string, error) {
+func resolve(ctx context.Context, tx *sql.Tx, by, id string) (string, error) {
 	var out sql.NullString
 	switch by {
 	case "", "song":
 		return id, nil
 	case "draft":
-		err := s.st.R.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM songs WHERE draft_id = ? AND retired_at IS NULL),
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM songs WHERE draft_id = ? AND retired_at IS NULL),
 			(SELECT r.song_id FROM recipe_drafts d JOIN tracks t ON t.id = d.fulfilled_by_track_id JOIN song_roots r ON r.root_track_id = t.root_track_id WHERE d.id = ?))`, id, id).Scan(&out)
 		if err != nil {
 			return "", err
@@ -46,25 +46,25 @@ func (s *Service) resolve(ctx context.Context, by, id string) (string, error) {
 		if out.Valid {
 			return out.String, nil
 		}
-		return "", notFound(id, s.keyQueued(ctx, "recipe_drafts", "draft", id))
+		return "", notFound(id, keyQueued(ctx, tx, "recipe_drafts", "draft", id))
 	case "track":
-		err := s.st.R.QueryRowContext(ctx, `SELECT ts.song_id FROM take_songs ts JOIN tracks t ON t.id = ts.track_id WHERE ts.track_id = ?`+view.FromContext(ctx).NotDiscarded("t"), id).Scan(&out)
+		err := tx.QueryRowContext(ctx, `SELECT ts.song_id FROM take_songs ts JOIN tracks t ON t.id = ts.track_id WHERE ts.track_id = ?`+view.FromContext(ctx).NotDiscarded("t"), id).Scan(&out)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
 		if out.Valid {
 			return out.String, nil
 		}
-		return "", notFound(id, s.keyQueued(ctx, "tracks", "track", id))
+		return "", notFound(id, keyQueued(ctx, tx, "tracks", "track", id))
 	}
 	return "", problem.E(http.StatusUnprocessableEntity, "VALIDATION_FAILED", "by must be song, draft or track", map[string]any{"field": "by"})
 }
 
 // keyQueued reports whether the entity exists and its provenance key is queued (the answer is "retry after a pass").
-func (s *Service) keyQueued(ctx context.Context, table, kind, id string) bool {
+func keyQueued(ctx context.Context, tx *sql.Tx, table, kind, id string) bool {
 	var n int
 	q := `SELECT EXISTS(SELECT 1 FROM ` + table + ` WHERE id = ?) AND EXISTS(SELECT 1 FROM provenance_dirty WHERE kind = ? AND id = ?)`
-	if err := s.st.R.QueryRowContext(ctx, q, id, kind, id).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, q, id, kind, id).Scan(&n); err != nil {
 		return false
 	}
 	return n == 1
@@ -139,11 +139,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id string, o GetOpt
 	}
 	events = min(events, 50)
 
-	songID, err := s.resolve(ctx, o.By, id)
-	if err != nil {
-		return View{}, err
-	}
-	v, museID, err := s.snapshot(ctx, id, songID, takeLimit, events)
+	v, museID, err := s.snapshot(ctx, o.By, id, takeLimit, events)
 	if err != nil {
 		return View{}, err
 	}
@@ -162,26 +158,30 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id string, o GetOpt
 		return View{}, err
 	}
 	if s.curation != nil {
-		if v.Records, err = s.curation.RecordsOf(ctx, songID, MaxCurationRefs); err != nil {
+		if v.Records, err = s.curation.RecordsOf(ctx, v.Song.ID, MaxCurationRefs); err != nil {
 			return View{}, fmt.Errorf("songview: records: %w", err)
 		}
-		if v.Crates, err = s.curation.CratesOf(ctx, songID, MaxCurationRefs); err != nil {
+		if v.Crates, err = s.curation.CratesOf(ctx, v.Song.ID, MaxCurationRefs); err != nil {
 			return View{}, fmt.Errorf("songview: crates: %w", err)
 		}
 	}
 	return v, nil
 }
 
-// snapshot reads everything the Reconciler derives, and whether it still has work queued for the Song, in one read
-// transaction. In separate reads a settle that commits in between yields a View that is neither the state before nor the
-// one after it: no Pick yet, but Pending already false, which tells the reader not to ask again. id is the id the caller
-// asked for (named in the 404); the Song's Muse id is returned beside the View.
-func (s *Service) snapshot(ctx context.Context, id, songID string, takeLimit, events int) (View, *string, error) {
+// snapshot reads everything the Reconciler derives, from the Song the asked id maps to up to whether work is still queued
+// for it, in one read transaction. In separate reads a settle that commits in between yields an answer that is neither the
+// state before nor the one after it: no Pick (or no Song) yet, but nothing pending either, which tells the reader not to
+// ask again. The Song's Muse id is returned beside the View.
+func (s *Service) snapshot(ctx context.Context, by, id string, takeLimit, events int) (View, *string, error) {
 	tx, err := s.st.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return View{}, nil, fmt.Errorf("songview: begin: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only: nothing to roll back
+	songID, err := resolve(ctx, tx, by, id)
+	if err != nil {
+		return View{}, nil, err
+	}
 	row, err := s.songs.GetTx(ctx, tx, songID)
 	if err != nil {
 		var pe *problem.Error

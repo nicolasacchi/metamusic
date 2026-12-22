@@ -2,68 +2,185 @@ package songview_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"net/url"
 	"testing"
 	"time"
 
-	"github.com/nicolasacchi/metamusic/internal/ladder"
+	"github.com/nicolasacchi/metamusic/internal/library/librarytest"
 	"github.com/nicolasacchi/metamusic/internal/provenance"
 	"github.com/nicolasacchi/metamusic/internal/songs/songstest"
 	"github.com/nicolasacchi/metamusic/internal/songview"
 )
 
-// ladderFunc is a ladder source that runs f while get_song is being assembled.
-type ladderFunc func()
+// The Reconciler maps a new take to its Song in one transaction (phase A), then writes the Pick and clears the queue in a
+// second (phase B). A read that overlaps it must answer the state before or the state after: a missing Pick, or a missing
+// Song, beside "nothing pending" tells the caller to stop asking for something that exists. These tests settle just
+// before the n-th SQL statement of the read, for every n.
 
-func (f ladderFunc) Strengths(context.Context, []string) (map[string]ladder.Strength, float64, error) {
-	f()
-	return nil, 1, nil
+// hookConn is a reader connection that calls before ahead of every query.
+type hookConn struct {
+	driver.Conn
+	before func()
 }
 
-// The Reconciler maps a new take to its Song in one transaction and writes the Pick and clears the queue in a second. A
-// get_song that overlaps the second one must be entirely before or entirely after it: "not pending" beside a missing
-// Pick tells the reader to stop polling on a Song that has a Pick.
-func TestSongView_PickAndPendingAreOneSnapshot(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	w := songstest.New(t)
-	clock := func() time.Time { return w.Now }
-	stop := errors.New("stopped between the phases")
-	fault := stop
-	prov := provenance.New(provenance.Options{Store: w.St, Muses: w.Muses, Songs: w.Songs, Sessions: w.Sessions, Picks: w.Picks, Now: clock, NewID: w.NewID,
-		FaultAfterPhaseA: func() error { return fault }})
-	track := w.Sc.Track(w.Sc.Recipe("syn_snapshot_v1", "pop"), "Synthetic Snapshot", "", w.Sc.At(0))
-	if _, err := prov.Settle(ctx); !errors.Is(err, stop) {
-		t.Fatalf("settle: %v, want it stopped after the take got its Song", err)
+func (c hookConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	c.before()
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+
+func (c hookConn) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(ctx, o)
+}
+
+type hookConnector struct {
+	drv    driver.Driver
+	dsn    string
+	before func()
+}
+
+func (c hookConnector) Driver() driver.Driver { return c.drv }
+
+func (c hookConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
 	}
-	fault = nil
-	settled := false
-	sv := songview.New(w.St, w.Muses, w.Songs, w.Sessions, w.Picks, nil, ladderFunc(func() {
-		if settled {
+	return hookConn{conn, c.before}, nil
+}
+
+// overlapWorld is a World whose Reconciler also writes Picks.
+type overlapWorld struct {
+	*songstest.World
+	prov  *provenance.Service
+	fault error // returned between the two phases
+}
+
+func newOverlapWorld(t *testing.T) *overlapWorld {
+	t.Helper()
+	w := &overlapWorld{World: songstest.New(t)}
+	w.prov = provenance.New(provenance.Options{Store: w.St, Muses: w.Muses, Songs: w.Songs, Sessions: w.Sessions, Picks: w.Picks,
+		Now: func() time.Time { return w.Now }, NewID: w.NewID, FaultAfterPhaseA: func() error { return w.fault }})
+	return w
+}
+
+func (w *overlapWorld) settle() {
+	w.T.Helper()
+	if _, err := w.prov.Settle(context.Background()); err != nil {
+		w.T.Fatalf("settle: %v", err)
+	}
+}
+
+// settlePhaseA leaves the queue as it is between the two transactions of a pass.
+func (w *overlapWorld) settlePhaseA() {
+	w.T.Helper()
+	w.fault = errors.New("stopped between the phases")
+	defer func() { w.fault = nil }()
+	if _, err := w.prov.Settle(context.Background()); !errors.Is(err, w.fault) {
+		w.T.Fatalf("settle: %v, want it stopped after phase A", err)
+	}
+}
+
+// view is the service over a reader pool of its own that calls before ahead of every query.
+func (w *overlapWorld) view(before func()) *songview.Service {
+	st := *w.St
+	st.R = sql.OpenDB(hookConnector{drv: w.St.R.Driver(), dsn: "file:" + (&url.URL{Path: w.Path}).EscapedPath() + "?_pragma=busy_timeout(5000)&_pragma=query_only(1)", before: before})
+	w.T.Cleanup(func() { _ = st.R.Close() })
+	return songview.New(&st, w.Muses, w.Songs, w.Sessions, w.Picks, nil, nil, nil, func() time.Time { return w.Now })
+}
+
+// settleAtEveryStatement runs read on a fresh world per statement of the read, with a settle committed right before it, and
+// a last time undisturbed. setup returns the id to read.
+func settleAtEveryStatement(t *testing.T, setup func(w *overlapWorld) string, read func(n int, sv *songview.Service, id string)) {
+	t.Helper()
+	for n := 1; ; n++ {
+		w := newOverlapWorld(t)
+		id := setup(w)
+		seen := 0
+		read(n, w.view(func() {
+			if seen++; seen == n {
+				w.settle()
+			}
+		}), id)
+		if seen < n {
+			if n == 1 {
+				t.Fatal("the read ran no statement through the hooked pool")
+			}
+			t.Logf("settled before each of %d statements", n-1)
 			return
 		}
-		settled = true
-		if _, err := prov.Settle(ctx); err != nil {
-			t.Errorf("settle: %v", err)
+		if w.Count(`SELECT COUNT(*) FROM song_picks`) == 0 {
+			t.Fatal("the settle wrote no Pick")
 		}
-	}), nil, clock)
+	}
+}
 
-	get := func() songview.View {
-		t.Helper()
-		v, err := sv.Get(ctx, songstest.HumanP, track, songview.GetOptions{By: "track"})
+func overlapTrack(w *overlapWorld) string {
+	return w.Sc.Track(w.Sc.Recipe("syn_overlap_v1", "pop"), "Synthetic Overlap", "", w.Sc.At(0))
+}
+
+func TestSongView_GetOverlappingASettle(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, by string
+		found    bool // the Song exists before the settle
+		setup    func(w *overlapWorld) string
+	}{
+		{"a Song whose Pick is due", "song", true, func(w *overlapWorld) string {
+			track := overlapTrack(w)
+			w.settlePhaseA()
+			return w.SongOfTrack(track)
+		}},
+		{"a take without a Song", "track", false, overlapTrack},
+		{"a draft without a Song", "draft", false, func(w *overlapWorld) string {
+			track := overlapTrack(w)
+			return w.Sc.Draft("syn_overlap_v2", librarytest.DraftOpts{Fulfilled: track})
+		}},
+		{"a draft whose Song is about to retire", "draft", true, func(w *overlapWorld) string {
+			root := overlapTrack(w)
+			draft := w.Sc.Draft("syn_overlap_v3", librarytest.DraftOpts{})
+			w.settle()
+			w.Sc.Fulfil(draft, w.Sc.Track(w.Sc.Recipe("syn_overlap_v4", "pop"), "Synthetic Child", root, w.Sc.At(2)))
+			return draft
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			settleAtEveryStatement(t, c.setup, func(n int, sv *songview.Service, id string) {
+				v, err := sv.Get(context.Background(), songstest.HumanP, id, songview.GetOptions{By: c.by, IncludeEvents: 10})
+				if pe := problemOf(err); pe != nil && !c.found {
+					if pe.Code != "NOT_FOUND" || pe.Details["pending"] != true {
+						t.Errorf("statement %d: %v %v, want NOT_FOUND with details.pending", n, pe, pe.Details)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("statement %d: %v", n, err)
+				}
+				if v.Song.Retired || (v.Pick == nil) != v.Pending || (v.Pick == nil) != (len(v.Events) == 0) {
+					t.Errorf("statement %d: retired %v, takes %d, pick %+v, events %d, pending %v", n, v.Song.Retired, v.TakesTotal, v.Pick, len(v.Events), v.Pending)
+				}
+			})
+		})
+	}
+}
+
+func TestForTrack_OverlappingASettle(t *testing.T) {
+	t.Parallel()
+	settleAtEveryStatement(t, func(w *overlapWorld) string {
+		track := overlapTrack(w)
+		w.settlePhaseA()
+		return track
+	}, func(n int, sv *songview.Service, id string) {
+		out, err := sv.ForTrack(context.Background(), id)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("statement %d: %v", n, err)
 		}
-		return v
-	}
-	v := get()
-	if !settled {
-		t.Fatal("the Reconciler did not run during the read")
-	}
-	if v.TakesTotal != 1 || (v.Pick == nil) != v.Pending {
-		t.Errorf("overlapping a settle: takes %d, pick %+v, pending %v; a rendered Song without a Pick must be pending", v.TakesTotal, v.Pick, v.Pending)
-	}
-	if v = get(); v.Pending || v.Pick == nil || v.Pick.TakeID == nil || *v.Pick.TakeID != track {
-		t.Errorf("after the settle: pick %+v pending %v", v.Pick, v.Pending)
-	}
+		pick, _ := out.Song["pick"].(map[string]any)
+		if out.Song == nil || (pick == nil) != (out.Song["pending"] == true) {
+			t.Errorf("statement %d: song section %+v", n, out.Song)
+		}
+	})
 }

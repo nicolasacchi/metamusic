@@ -72,6 +72,7 @@
   // svelte-ignore state_referenced_locally
   let actions = $state<NextActionItem[] | null>(initialActions ?? null);
   let attempts = 0;
+  let tick = $state(0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
@@ -100,7 +101,7 @@
     }
   }
 
-  // Route change: reload. A queued recompute (`pending`) is polled at most three times, 1.5 s apart.
+  // Route change: reload. A queued recompute (`pending`) is followed until it settles (pendingDelay: pace and limit).
   $effect(() => {
     void id;
     untrack(() => {
@@ -109,15 +110,19 @@
       selected = [];
       if (!initial) void load();
     });
+    return () => clearTimeout(timer); // a refetch owed to a change on the Song being left
   });
   $effect(() => {
-    const delay = pendingDelay(view?.pick?.pending === true || view?.pending === true, attempts);
+    void tick; // re-armed after every attempt, so a failed fetch does not stop the poll
+    const pending = view?.pick?.pending === true || view?.pending === true;
+    if (!pending) attempts = 0;
+    const delay = pendingDelay(pending, attempts);
     if (delay === null) return;
-    timer = setTimeout(() => {
+    const t = setTimeout(() => {
       attempts++;
-      void load(true);
+      void load(true).finally(() => tick++);
     }, delay);
-    return () => clearTimeout(timer);
+    return () => clearTimeout(t);
   });
   // The Song's own next actions (re-read when the Song reloads, e.g. after a Pick change).
   $effect(() => {
