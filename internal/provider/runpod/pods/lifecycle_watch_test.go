@@ -504,8 +504,8 @@ func TestReconcilePods_DeadmanTripAfterAnOutage(t *testing.T) {
 	}
 }
 
-// A pod the loop still held for live at or after the bound was read as listed there: it outlived its dead-man. The loop's own DELETE then
-// removes it, and the next pass finding it gone proves that DELETE, not the dead-man: the trip stands.
+// A pod the loop still held for live at or after the bound was read as listed there. The loop's own DELETE then removes it, and the next
+// pass finding it gone proves that DELETE, not the dead-man: the trip stands.
 func TestReconcilePods_DeadmanTripForAPodEndedPastTheBound(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
