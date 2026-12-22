@@ -92,18 +92,18 @@ func (w *overlapWorld) view(before func()) *songview.Service {
 }
 
 // settleAtEveryStatement runs read on a fresh world per statement of the read, with a settle committed right before it, and
-// a last time undisturbed. setup returns the id to read.
-func settleAtEveryStatement(t *testing.T, setup func(w *overlapWorld) string, read func(n int, sv *songview.Service, id string)) {
+// a last time undisturbed. setup returns the id to read and the take the settle makes the Pick.
+func settleAtEveryStatement(t *testing.T, setup func(w *overlapWorld) (id, pick string), read func(n int, sv *songview.Service, id, pick string)) {
 	t.Helper()
 	for n := 1; ; n++ {
 		w := newOverlapWorld(t)
-		id := setup(w)
+		id, pick := setup(w)
 		seen := 0
 		read(n, w.view(func() {
 			if seen++; seen == n {
 				w.settle()
 			}
-		}), id)
+		}), id, pick)
 		if seen < n {
 			if n == 1 {
 				t.Fatal("the read ran no statement through the hooked pool")
@@ -126,29 +126,35 @@ func TestSongView_GetOverlappingASettle(t *testing.T) {
 	for _, c := range []struct {
 		name, by string
 		found    bool // the Song exists before the settle
-		setup    func(w *overlapWorld) string
+		before   int  // its takes before the settle
+		after    int  // and after it
+		setup    func(w *overlapWorld) (id, pick string)
 	}{
-		{"a Song whose Pick is due", "song", true, func(w *overlapWorld) string {
+		{"a Song whose Pick is due", "song", true, 1, 1, func(w *overlapWorld) (string, string) {
 			track := overlapTrack(w)
 			w.settlePhaseA()
-			return w.SongOfTrack(track)
+			return w.SongOfTrack(track), track
 		}},
-		{"a take without a Song", "track", false, overlapTrack},
-		{"a draft without a Song", "draft", false, func(w *overlapWorld) string {
+		{"a take without a Song", "track", false, 0, 1, func(w *overlapWorld) (string, string) {
 			track := overlapTrack(w)
-			return w.Sc.Draft("syn_overlap_v2", librarytest.DraftOpts{Fulfilled: track})
+			return track, track
 		}},
-		{"a draft whose Song is about to retire", "draft", true, func(w *overlapWorld) string {
+		{"a draft without a Song", "draft", false, 0, 1, func(w *overlapWorld) (string, string) {
+			track := overlapTrack(w)
+			return w.Sc.Draft("syn_overlap_v2", librarytest.DraftOpts{Fulfilled: track}), track
+		}},
+		{"a draft whose Song is about to retire", "draft", true, 0, 2, func(w *overlapWorld) (string, string) {
 			root := overlapTrack(w)
 			draft := w.Sc.Draft("syn_overlap_v3", librarytest.DraftOpts{})
 			w.settle()
-			w.Sc.Fulfil(draft, w.Sc.Track(w.Sc.Recipe("syn_overlap_v4", "pop"), "Synthetic Child", root, w.Sc.At(2)))
-			return draft
+			child := w.Sc.Track(w.Sc.Recipe("syn_overlap_v4", "pop"), "Synthetic Child", root, w.Sc.At(2))
+			w.Sc.Fulfil(draft, child)
+			return draft, child // the newest take
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			settleAtEveryStatement(t, c.setup, func(n int, sv *songview.Service, id string) {
+			settleAtEveryStatement(t, c.setup, func(n int, sv *songview.Service, id, pick string) {
 				v, err := sv.Get(context.Background(), songstest.HumanP, id, songview.GetOptions{By: c.by, IncludeEvents: 10})
 				if pe := problemOf(err); pe != nil && !c.found {
 					if pe.Code != "NOT_FOUND" || pe.Details["pending"] != true {
@@ -162,6 +168,16 @@ func TestSongView_GetOverlappingASettle(t *testing.T) {
 				if v.Song.Retired || (v.Pick == nil) != v.Pending || (v.Pick == nil) != (len(v.Events) == 0) {
 					t.Errorf("statement %d: retired %v, takes %d, pick %+v, events %d, pending %v", n, v.Song.Retired, v.TakesTotal, v.Pick, len(v.Events), v.Pending)
 				}
+				takes := c.before
+				if v.Pick != nil {
+					takes = c.after
+					if v.Pick.TakeID == nil || *v.Pick.TakeID != pick {
+						t.Errorf("statement %d: the Pick is %+v, want take %s", n, v.Pick, pick)
+					}
+				}
+				if v.TakesTotal != takes {
+					t.Errorf("statement %d: %d takes, want %d (pending %v)", n, v.TakesTotal, takes, v.Pending)
+				}
 			})
 		})
 	}
@@ -169,17 +185,17 @@ func TestSongView_GetOverlappingASettle(t *testing.T) {
 
 func TestForTrack_OverlappingASettle(t *testing.T) {
 	t.Parallel()
-	settleAtEveryStatement(t, func(w *overlapWorld) string {
+	settleAtEveryStatement(t, func(w *overlapWorld) (string, string) {
 		track := overlapTrack(w)
 		w.settlePhaseA()
-		return track
-	}, func(n int, sv *songview.Service, id string) {
+		return track, track
+	}, func(n int, sv *songview.Service, id, want string) {
 		out, err := sv.ForTrack(context.Background(), id)
 		if err != nil {
 			t.Fatalf("statement %d: %v", n, err)
 		}
 		pick, _ := out.Song["pick"].(map[string]any)
-		if out.Song == nil || (pick == nil) != (out.Song["pending"] == true) {
+		if out.Song == nil || out.Song["takes"] != 1 || (pick == nil) != (out.Song["pending"] == true) || (pick != nil && pick["take_id"] != want) {
 			t.Errorf("statement %d: song section %+v", n, out.Song)
 		}
 	})

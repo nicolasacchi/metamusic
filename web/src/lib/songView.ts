@@ -46,6 +46,72 @@ export function pendingDelay(pending: boolean, attempts: number, limit = MAX_PEN
   return attempts < FAST_PENDING_REFETCH ? PENDING_REFETCH_MS : POLL_MS;
 }
 
+export interface FollowPendingDeps {
+  /** Whether the view as the page shows it is pending. */
+  pending: () => boolean;
+  /** Refetches the view into the page (never rejects); a failure leaves the view, and so the follow, as it was. */
+  load: () => Promise<void>;
+  sleep: (ms: number) => Promise<void>;
+  /** Aborted once the page is left. */
+  signal: AbortSignal;
+}
+
+/** Refetches a pending view at the pace of pendingDelay until it is settled, given up or left. */
+export async function followPending(d: FollowPendingDeps): Promise<void> {
+  for (let attempts = 0; !d.signal.aborted; attempts++) {
+    const wait = pendingDelay(d.pending(), attempts);
+    if (wait === null) return;
+    await d.sleep(wait);
+    if (d.signal.aborted) return;
+    await d.load();
+  }
+}
+
+interface ActionSource {
+  song: { revision: number };
+  pending: boolean;
+  pick?: { last_event_id: string } | null;
+  takes: readonly { id: string; stars?: number | null; status: string }[];
+  proposals?: readonly { id: string }[];
+}
+/** Changes when something the Song's next actions derive from changes, and not each time the same view is loaded again. */
+export function songActionsKey(v: ActionSource | null): string {
+  if (!v) return "";
+  return JSON.stringify([v.song.revision, v.pending, v.pick?.last_event_id, v.takes.map((t) => [t.id, t.stars, t.status]), v.proposals?.map((p) => p.id)]);
+}
+
+type EditableSong = Pick<S["SongCore"], "title" | "angle" | "revision">;
+/** The open title and angle form: the Song it was opened on, and the text of its fields. */
+export interface SongEdit {
+  base: EditableSong;
+  title: string;
+  angle: string;
+}
+
+export function startSongEdit(s: EditableSong): SongEdit {
+  return { base: { title: s.title, angle: s.angle, revision: s.revision }, title: s.title, angle: s.angle ?? "" };
+}
+
+/**
+ * The update_song body of the form, or null when nothing changed. It is built against the Song the form was opened on, not
+ * the one the page has loaded since: a change made meanwhile must be refused by its revision, never silently reverted.
+ */
+export function songEditPatch(e: SongEdit): S["UpdateSongInBody"] | null {
+  const body: S["UpdateSongInBody"] = { revision: e.base.revision };
+  const title = e.title.trim();
+  if (title && title !== e.base.title) body.title = title;
+  const angle = e.angle.trim();
+  if (angle !== (e.base.angle ?? "")) body.angle = angle === "" ? null : angle;
+  return "title" in body || "angle" in body ? body : null;
+}
+
+/** The form moved onto a newer version of its Song: fields the user has not touched follow it, the others keep their text. */
+export function rebaseSongEdit(e: SongEdit, s: EditableSong): SongEdit {
+  const from = startSongEdit(e.base);
+  const to = startSongEdit(s);
+  return { base: to.base, title: e.title === from.title ? to.title : e.title, angle: e.angle === from.angle ? to.angle : e.angle };
+}
+
 /** A discarded take cannot be pinned; a pinned take can always be unpinned (D-L1-38 keeps ineligible pins). */
 export function pinAction(t: Pick<TakeLike, "pinned" | "status">): "pin" | "unpin" | "none" {
   if (t.pinned) return "unpin";
