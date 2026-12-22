@@ -27281,6 +27281,8 @@
           "data": {
             "items": {
               "format": "int32",
+              "maximum": 127,
+              "minimum": -128,
               "type": "integer"
             },
             "type": [

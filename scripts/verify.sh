@@ -225,7 +225,8 @@ if [ ${#gopk[@]} -gt 0 ]; then
   vp=$!
   [ ${#lintpk[@]} -eq 0 ] || "$GOLINT" run "${lintpk[@]}" >"$tmp/lint.log" 2>&1 &
   lp=$!
-  GORACE=atexit_sleep_ms=0 GOGC=400 CGO_ENABLED=1 go test -race -gcflags=modernc.org/...=-race=false -short "${gopk[@]}" || rc=1
+  # the -race=false list is CHECK_GCFLAGS in the Makefile (the reason is there): keep the two and scripts/ci-go-test.sh identical
+  GORACE=atexit_sleep_ms=0 GOGC=400 CGO_ENABLED=1 go test -race -gcflags=modernc.org/libc/...=-race=false -gcflags=modernc.org/memory=-race=false -gcflags=modernc.org/mathutil=-race=false -gcflags=modernc.org/sqlite/lib=-race=false -short "${gopk[@]}" || rc=1
   wait "$vp" || rc=1; cat "$tmp/vet.log"
   if [ -n "${lp:-}" ]; then wait "$lp" || rc=1; cat "$tmp/lint.log"; fi
 fi
