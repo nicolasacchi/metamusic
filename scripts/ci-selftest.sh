@@ -62,6 +62,7 @@ chk "the -race=false gcflags are spelled the same in the Makefile (CHECK_GCFLAGS
 chk "shard weights file exists" 'test -f "$root/scripts/ci-shard-weights.txt"'
 go list ./... | sed "s|^$(go list -m)|.|" | sort >"$tmp/allpkgs"
 pfile() { echo "$tmp/parts.$1.${2//[^A-Za-z0-9]/_}"; } # <MM_FULL_RACE> <pkg>: where plan_checks keeps the package's "<part> <test>" lines
+lfile() { echo "$tmp/list.${1//[^A-Za-z0-9]/_}"; } # <pkg>: where plan_checks keeps the package's `go test -list` output (the same for both plans)
 plan_checks() { # <label> <shards> <MM_FULL_RACE>: the plan's union is the whole module once, a split package's parts its every test once
   local label=$1 pn=$2 fr=$3 s pk k i
   : >"$tmp/shards.$fr" # "<shard> <unit>"
@@ -74,7 +75,8 @@ plan_checks() { # <label> <shards> <MM_FULL_RACE>: the plan's union is the whole
   chk "$label: every split package has all its parts planned" 'awk "NF==2{split(\$2,a,\"/\"); c[\$1]++; k[\$1]=a[2]} END{for(p in c) if(c[p]!=k[p]) exit 1}" "$tmp/planned"'
   for pk in $(awk 'NF==2{print $1}' "$tmp/planned" | sort -u); do
     k=$(awk -v p="$pk" '$1==p{split($2,a,"/");print a[2];exit}' "$tmp/planned")
-    go test -list ".*" "$pk" | grep -E "^(Test|Example|Fuzz)[^[:space:]]*$" | sort >"$tmp/alltests"
+    [ -s "$(lfile "$pk")" ] || go test -list ".*" "$pk" >"$(lfile "$pk")"
+    grep -E "^(Test|Example|Fuzz)[^[:space:]]*$" "$(lfile "$pk")" | sort >"$tmp/alltests"
     MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" parts "$pk" "$k" | tee "$(pfile "$fr" "$pk")" >"$tmp/parts"
     : >"$tmp/partsorted"
     for i in $(seq 0 $((k-1))); do awk -v i="$i" '$1 == i {print $2}' "$tmp/parts" >>"$tmp/partsorted"; done
@@ -137,25 +139,50 @@ chk "a pin raises a timeout only as <N>m, for a part with no other pinned test, 
   'awk "\$1 == \"race\" && NF >= 6 {print \$2, \$3, \$5, \$6}" "$hvy" | while read -r pk t part to; do
      [[ "$to" =~ ^[0-9]+m$ ]] && [ "$(awk -v p="$pk" -v q="$part" -v k="$(rk "$pk")" "\$1 == \"race\" && \$2 == p && \$5 % k == q % k" "$hvy" | wc -l)" = 1 ] && [ "$jt" -ge $((2 * ${to%m})) ] || { echo "  $pk $t"; exit 1; }
    done'
-# The run itself, with a go that prints its test commands instead of running them (listing and go list are the real ones).
+# The run itself, with a go that records its test commands instead of running them: one file per command in $DRY_CMDS, because
+# a shard's parts run at the same time and long lines written to one file interleave. A listing plan_checks already made is
+# answered from its file (linking a test binary is the slow part of this script); any other listing and go list are the real ones.
 mkdir -p "$tmp/drybin"
-printf '#!/usr/bin/env bash\nif [ "$1" = test ]; then for a in "$@"; do [ "$a" != -list ] || exec %q "$@"; done; echo "DRY go $*"; exit 0; fi\nexec %q "$@"\n' "$(command -v go)" "$(command -v go)" >"$tmp/drybin/go"
+cat >"$tmp/drybin/go" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = test ]; then
+  if [ "$#" = 4 ] && [ "$2 $3" = "-list .*" ] && [ -s "$DRY_LISTS.${4//[^A-Za-z0-9]/_}" ]; then exec cat "$DRY_LISTS.${4//[^A-Za-z0-9]/_}"; fi
+  for a in "$@"; do [ "$a" != -list ] || exec "$DRY_GO" "$@"; done
+  echo "go $*" >"$(mktemp "$DRY_CMDS/cmd.XXXXXX")"
+  exit
+fi
+exec "$DRY_GO" "$@"
+EOF
 chmod +x "$tmp/drybin/go"
+real_go=$(command -v go)
 timeout_applied() {
-  local pk t part to k u s bad=0
-  while read -r pk t part to; do
-    k=$(rk "$pk"); u="$pk $((part % k))/$k"
-    s=$(awk -v u="$u" '{ s = $1; sub(/^[0-9]+ /, "") } $0 == u { print s }' "$tmp/shards.1")
-    [ -n "$s" ] || { echo "  $u is in no shard"; bad=1; continue; }
-    PATH="$tmp/drybin:$PATH" MM_FULL_RACE=1 MM_GO_TIMINGS= "$root/scripts/ci-go-test.sh" run "$s" "$nn" "$tmp/cov" >"$tmp/dry" 2>&1 || { echo "  dry run of shard $s failed"; bad=1; continue; }
-    # one command carries the pin's timeout, it is the pinned part and its -run names the test; every other keeps the default
-    [ "$(grep -c -- " -timeout $to " "$tmp/dry")" = 1 ] && grep -F -- " -timeout $to " "$tmp/dry" | grep -qF "[$u] DRY go test " \
-      && grep -F -- " -timeout $to " "$tmp/dry" | sed -E 's/.* -run \^\(([^)]*)\)\$ .*/\1/' | tr "|" "\n" | grep -cx "$t" >/dev/null \
-      && [ "$(grep -c "DRY go test " "$tmp/dry")" = $(($(grep -c -- " -timeout ${dt}m " "$tmp/dry") + 1)) ] || { echo "  $u $t $to (shard $s)"; bad=1; }
-  done < <(awk '$1 == "race" && NF >= 6 {print $2, $3, $5, $6}' "$hvy")
+  local pk k i s names want got cmds bad=0
+  local -A ran=()
+  cmds=$(mktemp -d "$tmp/cmds.XXXXXX")
+  for pk in $(awk '$1 == "race" && NF >= 6 {print $2}' "$hvy" | sort -u); do
+    k=$(rk "$pk")
+    # every part of the package, in whatever shard the plan put it: a pin's part carries the pin's timeout, the others the default
+    for i in $(seq 0 $((k - 1))); do
+      s=$(awk -v u="$pk $i/$k" '{ s = $1; sub(/^[0-9]+ /, "") } $0 == u { print s }' "$tmp/shards.1")
+      [ -n "$s" ] || { echo "  $pk $i/$k is in no shard"; bad=1; continue; }
+      if [ -z "${ran[$s]+x}" ]; then
+        ran[$s]=1
+        PATH="$tmp/drybin:$PATH" DRY_GO=$real_go DRY_LISTS="$tmp/list" DRY_CMDS=$cmds MM_FULL_RACE=1 MM_GO_TIMINGS= \
+          "$root/scripts/ci-go-test.sh" run "$s" "$nn" "$tmp/cov" >"$tmp/dry" 2>&1 || { echo "  dry run of shard $s failed"; bad=1; }
+      fi
+      want=$(awk -v p="$pk" -v i="$i" -v k="$k" '$1 == "race" && $2 == p && NF >= 6 && $5 % k == i {print $6}' "$hvy")
+      names=$(awk -v i="$i" '$1 == i {print $2}' "$(pfile 1 "$pk")" | paste -sd'|')
+      got=$(grep -rhF -- " -run ^($names)\$ $pk -args " "$cmds" | grep -oE -- " -timeout [^ ]+" || true)
+      [ "$got" = " -timeout ${want:-${dt}m}" ] || { echo "  $pk $i/$k (shard $s): got '${got# }', want -timeout ${want:-${dt}m}"; bad=1; }
+    done
+  done
+  # and no other command of those shards has a timeout of its own
+  got=$(grep -rhvF -- " -timeout ${dt}m " "$cmds" | wc -l); want=$(awk '$1 == "race" && NF >= 6' "$hvy" | wc -l)
+  [ "$got" = "$want" ] || { echo "  $got commands do not have -timeout ${dt}m, want $want (one per pin with a timeout)"; bad=1; }
+  rm -rf "$cmds"
   return $bad
 }
-chk "a full-race run gives a pin's timeout to the one command that runs its test, and ${dt}m to every other" 'timeout_applied'
+chk "a full-race run gives a pin's timeout to the one command that runs its test, and ${dt}m to every other, the package's other parts included" 'timeout_applied'
 chk "root .dockerignore excludes worker/ and runpod*.env" 'grep -qx "worker/" "$root/.dockerignore" && grep -qx "\*\*/runpod\*.env" "$root/.dockerignore"'
 chk "deploy/worker-image.digest exists" 'test -f "$root/deploy/worker-image.digest"'
 chk "Makefile has worker, contract, canary targets" 'grep -Eq "^worker:" "$root/Makefile" && grep -Eq "^contract:" "$root/Makefile" && grep -Eq "^canary:" "$root/Makefile"'
