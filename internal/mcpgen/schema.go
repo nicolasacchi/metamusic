@@ -295,8 +295,10 @@ func buildSpec(id, method, path string, op map[string]any, comps map[string]any)
 // slimOutputSchema is the outputSchema advertised in tools/list: the shape of
 // the result without descriptions, additionalProperties and required lists.
 // The server produced the result itself, so the strict parts add no safety,
-// and prose costs context on every tools/list (C41 ceiling). The full schema
-// stays available through describe_operation.
+// and prose costs context on every tools/list (C41 ceiling). An enum that lists
+// null loses its type, which only repeats the list: those bytes keep tools/list
+// under toolsCeilingBytes and l1ToolsBudgetBytes. The full schema stays
+// available through describe_operation.
 func slimOutputSchema(s map[string]any) map[string]any {
 	out, _ := slimSchema(s).(map[string]any)
 	return out

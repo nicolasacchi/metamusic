@@ -145,7 +145,9 @@ func TestParity_L1Cases(t *testing.T) {
 // l1ToolsBudgetBytes is the D-L1-20 budget of the six first-class L1 tools: 16 000 until L3-F2, which re-baselined it to 16 700
 // (measured 16 609, +820 over the 15 789 of L2): get_song gained the features block (L3 C142). The alternative was demoting
 // search_sounds, which would have removed a tool agents use; the operator decided on 2026-11-01 that L3 adds no tools, and the
-// block is the one schema L3 adds to an L1 tool.
+// block is the one schema L3 adds to an L1 tool. The nullable response fields measured 16 704; slimOutputSchema dropping the type beside an
+// enum that lists null keeps the tools at 16 679, in place of demoting search_sounds. The next growth means demoting search_sounds,
+// create_muse, get_muse, in that order.
 const l1ToolsBudgetBytes = 16700
 
 // TestToolsList_L1Budget: the six first-class L1 tools cost at most l1ToolsBudgetBytes compact bytes of tools/list (D-L1-20, the
