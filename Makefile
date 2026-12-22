@@ -76,11 +76,24 @@ check:
 	@if [ "$(FORCE)" != 1 ] && scripts/check-stamp.sh match; then exit 0; fi; \
 	$(LOOP) check -- $(MAKE) --no-print-directory _check && scripts/check-stamp.sh write
 
-# Fast-loop only: the transpiled SQLite stack (modernc.org/*: sqlite, libc, memory) is compiled without
-# race/checkptr instrumentation. It is generated C-to-Go code with no project logic, and instrumenting it
-# cost about two thirds of suite CPU. Everything else (all of our code, database/sql, net/http) stays
-# under -race, and `make test` / `make cover` / CI keep full instrumentation everywhere.
-CHECK_GCFLAGS = -gcflags=modernc.org/...=-race=false
+# The C side of the SQLite stack is compiled without race/checkptr instrumentation: the transpiled SQLite
+# (modernc.org/sqlite/lib), the transpiled libc (modernc.org/libc/...) and its allocator (modernc.org/memory,
+# modernc.org/mathutil). It is C-to-Go code and its runtime with no project logic, and instrumenting it cost about
+# two thirds of suite CPU. Everything else stays under -race: all of our code, database/sql, net/http and the
+# hand-written driver (modernc.org/sqlite, modernc.org/sqlite/vtab). `make test`, `make cover` and the nightly
+# (MM_FULL_RACE=1) keep full instrumentation everywhere.
+# Never widen this to modernc.org/... or to any package that uses sync.Map, sync.Pool or atomic.Pointer[T]: such a
+# package emits its own copy of the stdlib generics behind them (internal/sync.HashTrieMap[any,any], ...; golang/go#56718), compiled
+# with -race=false, so its atomics are invisible to the detector. The linker keeps one copy per instantiation for the
+# whole binary and may keep that one; then every sync.Map of the binary loses its happens-before edges and unrelated
+# packages report races inside encoding/json, reflect and friends (the driver did exactly that from v1.61.0, where
+# it began to use sync.Map). Check after a modernc bump, in a shell with G set to the value of CHECK_GCFLAGS:
+#   go list -race $G -export -deps -f '{{if .Export}}{{.ImportPath}} {{.Export}}{{end}}' modernc.org/sqlite |
+#     grep -E '^modernc.org/(libc|memory|mathutil|sqlite/lib)' | while read -r p e; do go tool nm "$e" | grep -E ' T (internal/)?sync[./]' | sed "s|.* T |$p: |"; done
+# It lists the sync code these packages would hand to the linker. Today that is only libc's sync/atomic.Pointer[os.dirInfo]
+# (directory reads of an os.File, the same before v1.61.0); anything from internal/sync or sync itself means the list is wrong.
+# The same list, in the same order, is spelled out in scripts/ci-go-test.sh (PR shards) and scripts/verify.sh.
+CHECK_GCFLAGS = -gcflags=modernc.org/libc/...=-race=false -gcflags=modernc.org/memory=-race=false -gcflags=modernc.org/mathutil=-race=false -gcflags=modernc.org/sqlite/lib=-race=false
 # Also fast-loop only: no -shuffle. A shuffle flag disables Go's test result cache, so with it every `make check` re-ran all
 # ~70 packages (about 47 s) even when nothing changed; without it an unchanged package is "(cached)" and an edit re-runs only
 # its dependents (a no-change run is about 1 s). Order independence stays enforced where it counts: `make test`, `make race`,

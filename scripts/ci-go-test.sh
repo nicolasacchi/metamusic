@@ -85,7 +85,7 @@ case "$cmd" in
     # modernc.org/* (the transpiled SQLite stack, no project logic) is compiled without race instrumentation, as in
     # `make check`; everything else, ours included, stays under -race. The nightly sets MM_FULL_RACE=1 for full instrumentation.
     flags=(-timeout 12m -race -shuffle=on -cover -skip '^TestPerf_')
-    [ "${MM_FULL_RACE:-0}" = 1 ] || flags+=(-gcflags=modernc.org/...=-race=false)
+    [ "${MM_FULL_RACE:-0}" = 1 ] || flags+=(-gcflags=modernc.org/libc/...=-race=false -gcflags=modernc.org/memory=-race=false -gcflags=modernc.org/mathutil=-race=false -gcflags=modernc.org/sqlite/lib=-race=false) # the C side only, never the driver: see CHECK_GCFLAGS in the Makefile
     # With MM_GO_TIMINGS=<dir> every go test run also writes its `-json` event stream to <dir>/<name>.jsonl (the weights
     # source: scripts/ci-weights-refresh.sh); the log shows the usual text.
     tdir=${MM_GO_TIMINGS:-}
@@ -100,7 +100,7 @@ case "$cmd" in
     # (noracere is defined above, next to RACE_FACTOR)
     # the covdata of -race runs is counter mode atomic and covdata refuses to merge another mode, so the plain runs say it too
     flags_nr=(-covermode=atomic)
-    for f in "${flags[@]}"; do case "$f" in -race | -gcflags=modernc.org/...=-race=false) ;; -covermode=*) ;; *) flags_nr+=("$f") ;; esac; done
+    for f in "${flags[@]}"; do case "$f" in -race | -gcflags=modernc.org/*=-race=false) ;; -covermode=*) ;; *) flags_nr+=("$f") ;; esac; done
     wholenr=()
     # END T1-I1 dsp/score without -race
     for u in "${plan[@]}"; do
