@@ -139,6 +139,8 @@ export function createOutbox<E extends { id: string } = ListenEvent>(deps: Outbo
   const flushAt = deps.flushAt ?? FLUSH_AT;
   let blockedUntil = 0;
   let flushing: Promise<void> | null = null;
+  // flush() was called while one runs: events stored after its last read must not wait for the next interval.
+  let again = false;
   // Serialises store mutations so concurrent appends cannot interleave with the cap trim.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -213,13 +215,20 @@ export function createOutbox<E extends { id: string } = ListenEvent>(deps: Outbo
     },
 
     flush(): Promise<void> {
-      if (flushing) return flushing;
+      if (flushing) {
+        again = true;
+        return flushing;
+      }
       if (deps.now() < blockedUntil) return Promise.resolve();
       flushing = (async () => {
         try {
           for (;;) {
+            again = false;
             const rows = (await deps.store.all()).slice(0, BATCH);
-            if (rows.length === 0) return;
+            if (rows.length === 0) {
+              if (again) continue;
+              return;
+            }
             let r: PostResult;
             try {
               r = await deps.post(rows.map((x) => x.event));
@@ -234,7 +243,7 @@ export function createOutbox<E extends { id: string } = ListenEvent>(deps: Outbo
             // ok: accepted, duplicate and rejected ids are all settled server-side; drop: never acceptable.
             await serial(() => deps.store.remove(rows.map((x) => x.event.id)));
             for (const x of rows) fresh.delete(x.event.id);
-            if (rows.length < BATCH) return;
+            if (rows.length < BATCH && !again) return;
           }
         } finally {
           flushing = null;
