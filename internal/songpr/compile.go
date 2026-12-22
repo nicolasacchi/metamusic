@@ -2,11 +2,14 @@ package songpr
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nicolasacchi/metamusic/internal/engine/yue2"
 )
@@ -104,6 +107,16 @@ type StyleChange struct {
 	After   string   `json:"after"`
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+}
+
+type styleChangeShape StyleChange
+
+// Schema implements huma.SchemaProvider: Diff.style is null without a style edit, and Huma refuses nullable on an object $ref, so the
+// schema is the inline nullable one (see library.nullableObject).
+func (StyleChange) Schema(r huma.Registry) *huma.Schema {
+	cp := *huma.SchemaFromType(r, reflect.TypeFor[styleChangeShape]())
+	cp.Nullable = true
+	return &cp
 }
 
 // Diff is the reviewable change; Style is nil without a style edit.

@@ -40,8 +40,13 @@ func (o *OptString) UnmarshalJSON(b []byte) error {
 
 // ---- Muses ----
 
-// MuseRef is the form in which Muse text reaches readers (Muse text; read scope, D-L1-6).
-type MuseRef = muses.MuseRef
+// MuseRefOrNull is the form in which Muse text reaches readers (Muse text; read scope, D-L1-6); null without a Muse.
+type MuseRefOrNull muses.MuseRef
+
+type museRefShape muses.MuseRef
+
+// Schema implements huma.SchemaProvider.
+func (MuseRefOrNull) Schema(r huma.Registry) *huma.Schema { return nullableSchema[museRefShape](r) }
 
 // Muse is one Muse (Muse text).
 type Muse struct {
@@ -151,6 +156,12 @@ type SongPickRef struct {
 	Source string `json:"source" enum:"pinned,ladder,stars,newest"`
 }
 
+// SongPickRef is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type songPickRefShape SongPickRef
+
+// Schema implements huma.SchemaProvider.
+func (SongPickRef) Schema(r huma.Registry) *huma.Schema { return nullableSchema[songPickRefShape](r) }
+
 // SongSummary is a list row and the core of a Board chip.
 type SongSummary struct {
 	ID            string       `json:"id"`
@@ -200,6 +211,12 @@ type SongDraft struct {
 	GroupKey  *string `json:"group_key" nullable:"true"`
 }
 
+// SongDraft is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type songDraftShape SongDraft
+
+// Schema implements huma.SchemaProvider.
+func (SongDraft) Schema(r huma.Registry) *huma.Schema { return nullableSchema[songDraftShape](r) }
+
 // TakeLadder is a take's ladder strength.
 type TakeLadder struct {
 	U      float64 `json:"u"`
@@ -207,11 +224,23 @@ type TakeLadder struct {
 	NDuels int     `json:"n_duels"`
 }
 
+// TakeLadder is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type takeLadderShape TakeLadder
+
+// Schema implements huma.SchemaProvider.
+func (TakeLadder) Schema(r huma.Registry) *huma.Schema { return nullableSchema[takeLadderShape](r) }
+
 // TakeTempo is requested versus measured tempo of a take.
 type TakeTempo struct {
 	RequestedBPM *float64 `json:"requested_bpm" nullable:"true"`
 	MeasuredBPM  *float64 `json:"measured_bpm" nullable:"true"`
 }
+
+// TakeTempo is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type takeTempoShape TakeTempo
+
+// Schema implements huma.SchemaProvider.
+func (TakeTempo) Schema(r huma.Registry) *huma.Schema { return nullableSchema[takeTempoShape](r) }
 
 // TakeCard is one take on the Song page.
 type TakeCard struct {
@@ -238,19 +267,27 @@ type TakeCard struct {
 
 // PickView is the current Pick of a Song (C91.4).
 type PickView struct {
-	TakeID        *string       `json:"take_id" nullable:"true"`
-	Source        string        `json:"source" enum:"none,pinned,ladder,stars,newest"`
-	PinnedTakeID  *string       `json:"pinned_take_id" nullable:"true"`
-	PinIneligible bool          `json:"pin_ineligible"`
-	PinnedBy      *PrincipalRef `json:"pinned_by"`
-	PinnedAt      *string       `json:"pinned_at" nullable:"true"`
-	Evidence      RawRequest    `json:"evidence" doc:"mm.pick/1 evidence"`
-	ChangedAt     string        `json:"changed_at"`
-	LastEventID   string        `json:"last_event_id"`
-	Seq           int           `json:"seq"`
-	Pending       bool          `json:"pending"`
-	OpenProposals int           `json:"open_proposals"`
+	TakeID        *string             `json:"take_id" nullable:"true"`
+	Source        string              `json:"source" enum:"none,pinned,ladder,stars,newest"`
+	PinnedTakeID  *string             `json:"pinned_take_id" nullable:"true"`
+	PinIneligible bool                `json:"pin_ineligible"`
+	PinnedBy      *PrincipalRefOrNull `json:"pinned_by"`
+	PinnedAt      *string             `json:"pinned_at" nullable:"true"`
+	Evidence      RawRequest          `json:"evidence" doc:"mm.pick/1 evidence"`
+	ChangedAt     string              `json:"changed_at"`
+	LastEventID   string              `json:"last_event_id"`
+	Seq           int                 `json:"seq"`
+	Pending       bool                `json:"pending"`
+	OpenProposals int                 `json:"open_proposals"`
 }
+
+// PickViewOrNull is a PickView that may be null (a Song without a Pick).
+type PickViewOrNull PickView
+
+type pickViewShape PickView
+
+// Schema implements huma.SchemaProvider.
+func (PickViewOrNull) Schema(r huma.Registry) *huma.Schema { return nullableSchema[pickViewShape](r) }
 
 // PickProposal is an agent's suggestion for a Song's Pick; the rationale is agent-authored text.
 type PickProposal struct {
@@ -263,6 +300,16 @@ type PickProposal struct {
 	CreatedAt  string       `json:"created_at"`
 	DecidedAt  *string      `json:"decided_at" nullable:"true"`
 	DecidedBy  *string      `json:"decided_by" nullable:"true"`
+}
+
+// PickProposalOrNull is a PickProposal that may be null.
+type PickProposalOrNull PickProposal
+
+type pickProposalShape PickProposal
+
+// Schema implements huma.SchemaProvider.
+func (PickProposalOrNull) Schema(r huma.Registry) *huma.Schema {
+	return nullableSchema[pickProposalShape](r)
 }
 
 // PickEvent is one entry of the append-only Pick feed (C91.8).
@@ -297,6 +344,12 @@ type TempoDetail struct {
 	Octave       bool     `json:"octave"`
 }
 
+// TempoDetail is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type tempoDetailShape TempoDetail
+
+// Schema implements huma.SchemaProvider.
+func (TempoDetail) Schema(r huma.Registry) *huma.Schema { return nullableSchema[tempoDetailShape](r) }
+
 // SongSounds is the Sound block of get_song.
 type SongSounds struct {
 	TaxonomyVersion int                          `json:"taxonomy_version"`
@@ -319,20 +372,26 @@ type SongLineage struct {
 	ChildrenTotal int    `json:"children_total"`
 }
 
+// SongLineage is only ever null or an object, so its schema is the inline nullable one (Huma refuses nullable on a $ref object).
+type songLineageShape SongLineage
+
+// Schema implements huma.SchemaProvider.
+func (SongLineage) Schema(r huma.Registry) *huma.Schema { return nullableSchema[songLineageShape](r) }
+
 // SongView is get_song (Muse text in `muse` and `sessions`).
 type SongView struct {
-	Song       SongCore       `json:"song"`
-	Muse       *MuseRef       `json:"muse"`
-	Draft      *SongDraft     `json:"draft"`
-	Takes      []TakeCard     `json:"takes" nullable:"false"`
-	TakesTotal int            `json:"takes_total"`
-	Pick       *PickView      `json:"pick"`
-	Proposals  []PickProposal `json:"proposals" nullable:"false"`
-	Events     []PickEvent    `json:"events" nullable:"false"`
-	Sounds     SongSounds     `json:"sounds"`
-	Sessions   []SongSession  `json:"sessions" nullable:"false"`
-	Lineage    *SongLineage   `json:"lineage"`
-	Pending    bool           `json:"pending"`
+	Song       SongCore        `json:"song"`
+	Muse       *MuseRefOrNull  `json:"muse"`
+	Draft      *SongDraft      `json:"draft"`
+	Takes      []TakeCard      `json:"takes" nullable:"false"`
+	TakesTotal int             `json:"takes_total"`
+	Pick       *PickViewOrNull `json:"pick"`
+	Proposals  []PickProposal  `json:"proposals" nullable:"false"`
+	Events     []PickEvent     `json:"events" nullable:"false"`
+	Sounds     SongSounds      `json:"sounds"`
+	Sessions   []SongSession   `json:"sessions" nullable:"false"`
+	Lineage    *SongLineage    `json:"lineage"`
+	Pending    bool            `json:"pending"`
 	// L2 (C130.3): the Records and manual Crates that hold the Song, at most ten each; empty until the lane that fills them.
 	Records []SongRecordRef `json:"records" nullable:"false"`
 	Crates  []SongCrateRef  `json:"crates" nullable:"false"`
@@ -342,9 +401,9 @@ type SongView struct {
 
 // PinResult is the outcome of pin_pick.
 type PinResult struct {
-	Pick     PickView      `json:"pick"`
-	Proposal *PickProposal `json:"proposal"`
-	Changed  bool          `json:"changed"`
+	Pick     PickView            `json:"pick"`
+	Proposal *PickProposalOrNull `json:"proposal"`
+	Changed  bool                `json:"changed"`
 }
 
 // SongFilterIn (exported so Huma binds the embedded fields) are the filters shared by list_songs and search_sounds.
@@ -618,12 +677,12 @@ type BoardCell struct {
 
 // BoardRow is one Muse row; Muse is null for the Unassigned row (Muse text).
 type BoardRow struct {
-	Muse                 *MuseRef    `json:"muse"`
-	SongsTotal           int         `json:"songs_total"`
-	Counts               BoardCounts `json:"counts"`
-	Cells                []BoardCell `json:"cells" nullable:"false"`
-	ChipsMore            bool        `json:"chips_more"`
-	NextUnassignedCursor *string     `json:"next_unassigned_cursor" nullable:"true"`
+	Muse                 *MuseRefOrNull `json:"muse"`
+	SongsTotal           int            `json:"songs_total"`
+	Counts               BoardCounts    `json:"counts"`
+	Cells                []BoardCell    `json:"cells" nullable:"false"`
+	ChipsMore            bool           `json:"chips_more"`
+	NextUnassignedCursor *string        `json:"next_unassigned_cursor" nullable:"true"`
 }
 
 // BoardTotals are over the whole filter, not the page.

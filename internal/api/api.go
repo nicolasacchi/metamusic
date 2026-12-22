@@ -315,6 +315,7 @@ func New(mux *http.ServeMux, d Deps) huma.API {
 	registerNightM6N(a, d)
 	registerBulk(a, d)
 	relaxResponseSchemas(a) // C308: the keys a role may not receive are optional in the response schemas
+	declareNullEnums(a)
 	notFound(mux, "/api/")
 	notFound(mux, "/human/api/")
 	ValidateAliases(a)

@@ -2,9 +2,7 @@
 import type { components } from "../../../api/schema";
 
 type S = components["schemas"];
-// The generated type of `default` is a placeholder object; on the wire it is a number or a string.
-type PO = Omit<Partial<S["TransformParamCap"]>, "default"> & { default?: number | string };
-const p = (name: string, type: string, o: PO = {}): S["TransformParamCap"] => ({ name, type, required: false, ...o, default: o.default as never });
+const p = (name: string, type: string, o: Partial<S["TransformParamCap"]> = {}): S["TransformParamCap"] => ({ name, type, required: false, ...o });
 
 const kind = (k: string, params: S["TransformParamCap"][], inputs = 1): S["TransformKindCaps"] => ({
   kind: k,

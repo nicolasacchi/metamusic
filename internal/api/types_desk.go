@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/danielgtaylor/huma/v2"
+
 	"github.com/nicolasacchi/metamusic/internal/desk"
 	"github.com/nicolasacchi/metamusic/internal/score/abc"
 )
@@ -42,7 +44,18 @@ type checkABCIn struct {
 		Dialect string `json:"dialect,omitempty" enum:"yue2,standard" doc:"Default yue2"`
 	}
 }
-type checkABCOut struct{ Body abc.Report }
+type checkABCOut struct{ Body ScoreReport }
+
+// ScoreReport is abc.Report on the wire. The score toolkit imports the standard library only, so the nullable header is declared here.
+type ScoreReport abc.Report
+
+type scoreHeaderShape abc.ReportHeader
+
+// TransformSchema implements huma.SchemaTransformer: header is null when the text has none.
+func (ScoreReport) TransformSchema(r huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["header"] = nullableSchema[scoreHeaderShape](r)
+	return s
+}
 
 type createPlanFromTakeIn struct {
 	IdemHeader

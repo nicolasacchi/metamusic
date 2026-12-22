@@ -5,6 +5,12 @@ import { adherenceLine, analyzeGate, canAnalyze, cerBars, loadsTierB, measuredNo
 type TierB = components["schemas"]["TierB"];
 
 const sec = (label: string, cer: number, ref_words = 10) => ({ label, cer, ref_words, line_count: 2, section: 0, wer: cer, word_edits: 1 });
+const diction: NonNullable<TierB["diction"]> = {
+  overall: { cer: 0.234, wer: 0.4, ref_words: 40, ref_runes: 200, char_edits: 47, word_edits: 16 },
+  sections: [sec("verse", 0.1), sec("chorus", 0.5), sec("outro", 0.9, 0)],
+  worst_section: { label: "chorus", cer: 0.5 },
+};
+const adherence: NonNullable<TierB["adherence"]> = { basis: "coarse", key_relation: "exact", melody_chroma: 0.72, sections: [], tempo_ratio: 1, timing_source: "measured", transpose_mode: 0 };
 const tb = (o: Partial<TierB> = {}): TierB =>
   ({
     state: "ok",
@@ -15,8 +21,8 @@ const tb = (o: Partial<TierB> = {}): TierB =>
     flags: [],
     blind_spots: ["A recogniser can mishear sung words."],
     measured_sections: null,
-    diction: { overall: { cer: 0.234, wer: 0.4, ref_words: 40, ref_runes: 200, char_edits: 47, word_edits: 16 }, sections: [sec("verse", 0.1), sec("chorus", 0.5), sec("outro", 0.9, 0)], worst_section: { label: "chorus", cer: 0.5 } },
-    adherence: { basis: "coarse", key_relation: "exact", melody_chroma: 0.72, sections: [], tempo_ratio: 1, timing_source: "measured", transpose_mode: 0 },
+    diction,
+    adherence,
     models: { asr: { name: "asr-small", compute_type: "int8", sha256: "x" }, pitch: { name: "pitch-a", sha256: "y" }, separator: { name: "sep-b", sha256: "z" } },
     ...o,
   }) as unknown as TierB;
@@ -50,17 +56,17 @@ describe("cerBars", () => {
     const b = cerBars(tb());
     expect(b.map((x) => x.label)).toEqual(["chorus", "verse"]);
     expect(b[0]).toMatchObject({ pct: 50, text: "50 %" });
-    expect(cerBars(tb({ diction: { overall: tb().diction.overall, sections: [sec("a", 1.7)], worst_section: tb().diction.worst_section } })).at(0)!.pct).toBe(100);
+    expect(cerBars(tb({ diction: { ...diction, sections: [sec("a", 1.7)] } })).at(0)!.pct).toBe(100);
   });
   test("no diction, no bars", () => {
-    expect(cerBars(tb({ diction: undefined as never }))).toEqual([]);
+    expect(cerBars(tb({ diction: null }))).toEqual([]);
   });
 });
 
 describe("lines", () => {
   test("overall", () => {
     expect(overallLine(tb())).toBe("Overall: 23 % of characters wrong, 40 % of words, over 40 lyric words.");
-    expect(overallLine(tb({ diction: undefined as never }))).toBe("");
+    expect(overallLine(tb({ diction: null }))).toBe("");
   });
   test("measured note", () => {
     expect(measuredNote(tb())).toBe("No measured section times.");
@@ -68,14 +74,14 @@ describe("lines", () => {
   });
   test("adherence is coarse and says how much", () => {
     expect(adherenceLine(tb())).toBe("Melody follows the plan about 72 % (coarse: pitch classes only).");
-    expect(adherenceLine(tb({ adherence: { ...tb().adherence, melody_chroma: null } }))).toBe("Melody against the plan: not measured.");
-    expect(adherenceLine(tb({ adherence: { ...tb().adherence, transpose_mode: 2 } }))).toContain("sung 2 semitones from the plan");
+    expect(adherenceLine(tb({ adherence: { ...adherence, melody_chroma: null } }))).toBe("Melody against the plan: not measured.");
+    expect(adherenceLine(tb({ adherence: { ...adherence, transpose_mode: 2 } }))).toContain("sung 2 semitones from the plan");
   });
   test("models", () => {
     expect(modelsLine(tb())).toBe("Heard with asr-small (int8), pitch tracker pitch-a, vocal separator sep-b.");
     const m = tb().models;
-    expect(modelsLine(tb({ models: { ...m, pitch: null, separator: null } as never }))).toBe("Heard with asr-small (int8).");
-    expect(modelsLine(tb({ models: { asr: null, pitch: null, separator: null } as never }))).toBe("No model ran.");
+    expect(modelsLine(tb({ models: { ...m, pitch: null, separator: null } }))).toBe("Heard with asr-small (int8).");
+    expect(modelsLine(tb({ models: { asr: null, pitch: null, separator: null } }))).toBe("No model ran.");
   });
 });
 

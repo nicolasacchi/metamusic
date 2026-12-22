@@ -270,12 +270,11 @@ export function reportLines(r: Pick<ScoreReport, "ok" | "bars" | "voices" | "hea
     return { ok: false, lines: errs.length > 0 ? errs : ["The score does not read as ABC."] };
   }
   const v = r.voices ?? [];
-  const shape = [`${r.bars} bar${r.bars === 1 ? "" : "s"}`, `${v.length} voice${v.length === 1 ? "" : "s"}`, r.header.meter, r.duration_s !== null ? `about ${Math.round(r.duration_s)} s` : ""].filter(Boolean).join(", ");
+  const shape = [`${r.bars} bar${r.bars === 1 ? "" : "s"}`, `${v.length} voice${v.length === 1 ? "" : "s"}`, r.header?.meter, r.duration_s !== null ? `about ${Math.round(r.duration_s)} s` : ""].filter(Boolean).join(", ");
   return { ok: true, lines: [`Reads as ABC: ${shape}.`, ...(r.warnings ?? []).map((w) => `Warning on line ${w.line}: ${w.code.replaceAll("_", " ")}`)] };
 }
 
-// The server answers `null` for a verdicts entry nobody has set and for the edit of a plan that is not an edit, where
-// schema.d.ts says object: these read them defensively.
+// A verdicts entry nobody has set and the edit of a plan that is not an edit are null; an absent one reads the same.
 type Loose<T> = T | null | undefined;
 export const ownerVerdictOf = (p: { verdicts?: Loose<{ owner?: Loose<{ verdict: "liked" | "rejected" | null }> }> }): "liked" | "rejected" | null => p.verdicts?.owner?.verdict ?? null;
 export const criticVerdictOf = (p: { verdicts?: Loose<{ critic?: Loose<{ verdict: "liked" | "rejected" | null }> }>; critic_verdict?: "liked" | "rejected" | null }): "liked" | "rejected" | null =>

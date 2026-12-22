@@ -80,6 +80,13 @@ type TierBAdherence struct {
 	Sections      []TierBAdherenceSection `json:"sections" nullable:"false"`
 }
 
+// TierBModels is tierb.Models on the wire: a model is null when its stage did not run.
+type TierBModels struct {
+	Separator *TierBModelOrNull    `json:"separator"`
+	ASR       *TierBASRModelOrNull `json:"asr"`
+	Pitch     *TierBModelOrNull    `json:"pitch"`
+}
+
 // TierB is the get_track_tier_b answer (C338.5): the listening check of a take. diction is null for an import or a take without
 // lyric lines, and for a document with status error; adherence is null without a plan score and a pitch contour.
 type TierB struct {
@@ -90,7 +97,7 @@ type TierB struct {
 	Language         string                 `json:"language"`
 	Forced           bool                   `json:"forced"`
 	Stages           tierb.Stages           `json:"stages"`
-	Models           tierb.Models           `json:"models"`
+	Models           TierBModels            `json:"models"`
 	Timings          tierb.Timings          `json:"timings"`
 	Resources        tierb.Resources        `json:"resources"`
 	Diction          *TierBDiction          `json:"diction"`
@@ -155,7 +162,10 @@ func (s *Service) TierB(ctx context.Context, trackID string) (TierB, error) {
 	}
 	r := st.tbRaw
 	out := TierB{TrackID: trackID, State: st.tbState, Status: r.Status, Code: r.Code, Language: r.Language, Forced: r.Forced,
-		Stages: r.Stages, Models: r.Models, Timings: r.Timings, Resources: r.Resources, Adherence: st.tbAdherence,
+		Stages: r.Stages,
+		Models: TierBModels{Separator: (*TierBModelOrNull)(r.Models.Separator), ASR: (*TierBASRModelOrNull)(r.Models.ASR),
+			Pitch: (*TierBModelOrNull)(r.Models.Pitch)},
+		Timings: r.Timings, Resources: r.Resources, Adherence: st.tbAdherence,
 		Flags: st.flags, BlindSpots: st.blindSpots(false), Artifact: r.Artifact}
 	if st.tbDiction != nil {
 		out.Diction = dictionBlock(st.tbDiction)

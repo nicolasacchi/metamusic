@@ -51,3 +51,10 @@ type trackSongShape TrackSong
 
 // Schema implements huma.SchemaProvider: TrackDetail.song is null before the Song exists.
 func (TrackSong) Schema(r huma.Registry) *huma.Schema { return nullableObject[trackSongShape](r) }
+
+type libraryModelShape LibraryModel
+
+// Schema implements huma.SchemaProvider: Stats.library_model is null on a pre-L1 schema.
+func (LibraryModel) Schema(r huma.Registry) *huma.Schema {
+	return nullableObject[libraryModelShape](r)
+}

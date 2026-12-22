@@ -20,7 +20,7 @@ func settingsOut(viewer auth.Principal, s curation.Settings) CurationSettings {
 	}
 	if s.UpdatedBy != "" {
 		kind, name, _ := strings.Cut(s.UpdatedBy, ":")
-		ref := RefFor(viewer, s.UpdatedBy, kind, name)
+		ref := PrincipalRefOrNull(RefFor(viewer, s.UpdatedBy, kind, name))
 		out.UpdatedBy = &ref
 	}
 	return out

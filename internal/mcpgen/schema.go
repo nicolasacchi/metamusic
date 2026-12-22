@@ -340,5 +340,9 @@ func slimSchema(v any) any {
 			out[k] = x
 		}
 	}
+	// An enum that holds null already lists every value the field takes: the ["string","null"] type beside it only repeats that.
+	if enum, ok := m["enum"].([]any); ok && slices.Contains(enum, nil) {
+		delete(out, "type")
+	}
 	return out
 }

@@ -90,7 +90,7 @@ func registerDesk(a huma.API, d Deps) {
 			if err != nil {
 				return nil, m2bErr(err, "DESK-S1")
 			}
-			return &checkABCOut{Body: rep}, nil
+			return &checkABCOut{Body: ScoreReport(rep)}, nil
 		})
 
 	Register(a, created(huma.Operation{

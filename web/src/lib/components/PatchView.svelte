@@ -39,8 +39,8 @@
 
   const renders = $derived(patch.state === "ready" ? renderCount(patch.value.renders) : 0);
   const atLimit = $derived(renders >= PATCH_BOUNDS.maxRenders);
-  // The server sends style: null for a lyrics-only patch (songpr.Diff), although the generated type says object.
-  const st = $derived(patch.state === "ready" ? (patch.value.diff.style as (typeof patch.value.diff)["style"] | null) : null);
+  // null for a lyrics-only patch
+  const st = $derived(patch.state === "ready" ? patch.value.diff.style : null);
 
   function render() {
     startGeneration(sessionStorage, renderIntent(id, seeds) as GenerationIntent, navigate);
