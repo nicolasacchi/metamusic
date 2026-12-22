@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   FAST_PENDING_REFETCH,
-  PENDING_REFETCH_MS,
   acceptProposalRequest,
   dismissProposalRequest,
   eventText,
