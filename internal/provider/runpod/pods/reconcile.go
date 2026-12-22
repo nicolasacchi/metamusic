@@ -97,10 +97,11 @@ func (l *Lifecycle) checkTrips(ctx context.Context, row Row) (gone bool, err err
 //   - The loop began to end the pod at or after the bound (EndedLiveSince): it was still held for live then and, unless the move was
 //     the orphaning of a create with an unknown outcome, read as listed in that pass, so it was still listed after the bound. Its
 //     absence now is the work of the loop's DELETE and proves nothing: the trip stands, without a read.
-//   - The loop began to end it before the bound and the bound passed with no pass (the app itself was away: a restart, an outage). One
-//     read decides, before this pass's DELETE: found gone, the stop, the DELETE or the pod's own dead-man ended it and that is no trip;
-//     still listed, or unreadable, it trips. A pod orphaned by a create with an unknown outcome is read like any other once its id is
-//     known (the name sweep or an earlier drain recorded it); while the id is unknown there is nothing to read and it trips.
+//   - The loop began to end it before the bound: the bound then passed while the app itself was away (a restart, an outage), or the
+//     passes ran and the pod stayed listed up to the bound. One read decides, before this pass's DELETE: found gone, the stop, the
+//     DELETE or the pod's own dead-man ended it and that is no trip; still listed, or unreadable, it trips. A pod orphaned by a
+//     create with an unknown outcome is read like any other once its id is known (the name sweep or an earlier drain recorded it);
+//     while the id is unknown there is nothing to read and it trips.
 func (l *Lifecycle) deadman(ctx context.Context, row Row, bound time.Time) (gone bool, err error) {
 	if l.tripKnown(row.ID, TripDeadman) {
 		return false, nil

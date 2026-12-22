@@ -146,8 +146,9 @@
 # END E2-I1 weights
 # BEGIN full-race lines: "race <pkg> <weight> [split K]" replaces the package's line above when the plan is for the nightly
 # (MM_FULL_RACE=1, scripts/ci-go-test.sh); the PR plan never reads them. The weights above are seconds of a PR run, where
-# modernc.org/* and dsp/score are not instrumented; with everything under -race a package costs up to 10x as much (dsp/ops:
-# 154 s in a PR run, 1525 s here), so those weights neither balance the nightly's shards nor say how many parts it needs.
+# the transpiled SQLite stack (modernc.org libc, memory, mathutil, sqlite/lib) and dsp/score are not instrumented; with
+# everything under -race a package costs up to 10x as much (dsp/ops: 154 s in a PR run, 1525 s here), so those weights
+# neither balance the nightly's shards nor say how many parts it needs.
 # weight = wall seconds of the package in nightly run 50470031660 (2026-12-19, green, 12 shards, 16266 s in all), summed over
 # its parts; every package of 100 s or more is listed, the others keep the line above (times 12 for dsp/score).
 # split K = the parts that keep each one near 4 minutes of the 12 m per-package timeout (5.5 for the part of internal/jobs
