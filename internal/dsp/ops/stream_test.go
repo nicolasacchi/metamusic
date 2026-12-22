@@ -15,6 +15,7 @@ import (
 
 	"github.com/nicolasacchi/metamusic/internal/dsp"
 	"github.com/nicolasacchi/metamusic/internal/dsp/dsptest"
+	"github.com/nicolasacchi/metamusic/internal/dsp/pcm"
 	"github.com/nicolasacchi/metamusic/internal/dsp/safety"
 )
 
@@ -76,27 +77,60 @@ type hashWriter struct{ b bytes.Buffer }
 
 func (h *hashWriter) Write(p []byte) (int, error) { return h.b.Write(p) }
 
+// d5StreamJob is the dispatcher's job of kind for the tests that render every kind more than once (RunTo against Run, Run twice,
+// Run against the operator). Under -short it is that job at half the sample rate, every second frame of its inputs: the
+// parameters and the alignment are in seconds and beats, so they hold, and the clicks of the pairs sit on even frames, so they
+// stay. Three renders of every kind at 16 kHz take the 3 s a test of the fast tier has (.github/workflows/weekly.yml) and two
+// take 2 s, half of it for the 12 s and 18 s outputs of polytempo and morph. The full-rate jobs, the ones the golden pins, run
+// without -short, and once under it (TestD5_Golden, TestOps_Signature).
+func d5StreamJob(t testing.TB, kind string) Job {
+	t.Helper()
+	j := d5Job(t, kind)
+	if !testing.Short() {
+		return j
+	}
+	j.Rate /= 2
+	for i := range j.Inputs {
+		b := j.Inputs[i].Buf
+		half := pcm.Buffer{Rate: b.Rate / 2}
+		for c, x := range b.Ch {
+			h := make([]float64, (len(x)+1)/2)
+			for k := range h {
+				h[k] = x[2*k]
+			}
+			half.Ch[c] = h
+		}
+		j.Inputs[i].Buf = half
+	}
+	return j
+}
+
 // TestRunTo_MatchesRun: through RunTo, with and without scratch, every kind produces the bytes, the hash, the frames, the units and
-// the report of Run, and the golden of the dispatcher.
+// the report of Run, and the golden of the dispatcher. Under -short the jobs are the half-rate ones of d5StreamJob, which no golden
+// pins, and only the first kind also runs without scratch.
 func TestRunTo_MatchesRun(t *testing.T) {
 	d4SkipHeavy(t)
 	golden := map[string]string{}
-	if raw, err := os.ReadFile(d5GoldenPath); err == nil {
+	if raw, err := os.ReadFile(d5GoldenPath); err == nil && !testing.Short() { // the golden is of the full-rate jobs
 		for _, line := range bytes.Split(raw, []byte("\n")) {
 			if f := bytes.Fields(line); len(f) == 2 && f[0][0] != '#' {
 				golden[string(f[0])] = string(f[1])
 			}
 		}
 	}
-	for _, kind := range Kinds() {
-		out, want, err := Run(context.Background(), d5Job(t, kind))
+	kinds := Kinds()
+	for _, kind := range kinds {
+		out, want, err := Run(context.Background(), d5StreamJob(t, kind))
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
 		want.PCMSHA256 = d5Hash(t, out)
 		wantJSON, _ := json.Marshal(want)
 		for name, sc := range map[string]*memScratch{"without scratch": nil, "with scratch": {}} {
-			j := d5Job(t, kind)
+			if testing.Short() && sc == nil && kind != kinds[0] {
+				continue // without scratch RunTo is Run and one write, the same lines for every kind: one kind shows it
+			}
+			j := d5StreamJob(t, kind)
 			if sc != nil {
 				j.Scratch = sc
 			}
@@ -128,41 +162,51 @@ func TestRunTo_MatchesRun(t *testing.T) {
 // TestRunTo_GlacierStreamsFromDisk renders 600 s of glacier output (4.8 million frames) through RunTo with file scratch and
 // requires the heap to stay under 64 MiB: neither the render, nor the finish, nor the delivery holds the output. The in-memory
 // finish needs about 100 bytes a frame, which at this length is 480 MB, far above the bound.
+//
+// Under -short it is 250 s (2 million frames, 62 blocks of the finish) with the bound and the sampling in proportion, 26.7 MiB
+// and every 106th write: the bound is 14 bytes a frame at either length, under the 16 of the output held once.
 func TestRunTo_GlacierStreamsFromDisk(t *testing.T) {
 	d4SkipHeavy(t) // the race detector also changes what the heap counts
 	const rate = 8000
-	x := dsptest.Dual(rate, dsptest.Pink(1, 12*rate))
-	j := Job{Kind: KindGlacier, Rate: rate, Seed: 1, Params: json.RawMessage(`{"factor":50,"length_s":12,"window_s":0.5,"fade_in_s":4,"fade_out_s":4}`),
+	in, params := 12, `{"factor":50,"length_s":12,"window_s":0.5,"fade_in_s":4,"fade_out_s":4}`
+	if testing.Short() {
+		in, params = 5, `{"factor":50,"length_s":5,"window_s":0.5,"fade_in_s":4,"fade_out_s":4}`
+	}
+	secs := 50 * in // of output
+	bound := int64(64<<20) * int64(in) / 12
+	x := dsptest.Dual(rate, dsptest.Pink(1, in*rate))
+	j := Job{Kind: KindGlacier, Rate: rate, Seed: 1, Params: json.RawMessage(params),
 		Inputs: []Input{{Buf: x}}, TargetLUFS: -16, Scratch: &dirScratch{dir: t.TempDir()}}
 	runtime.GC()
 	var base runtime.MemStats
 	runtime.ReadMemStats(&base)
-	w := &peakWriter{}
+	w := &peakWriter{every: 256 * in / 12}
 	rep, err := RunTo(context.Background(), j, w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Frames != 600*rate || w.n != 6*600*rate {
+	if rep.Frames != int64(secs*rate) || w.n != 6*secs*rate {
 		t.Fatalf("%d frames, %d bytes", rep.Frames, w.n)
 	}
-	if used := int64(w.peak) - int64(base.HeapAlloc); used > 64<<20 {
-		t.Errorf("heap grew by %d MiB while finishing 600 s, want < 64 MiB", used>>20)
+	if used := int64(w.peak) - int64(base.HeapAlloc); used > bound {
+		t.Errorf("heap grew by %d MiB while finishing %d s, want < %d MiB", used>>20, secs, bound>>20)
 	}
 	if j.Scratch.(*dirScratch).live != 0 {
 		t.Error("a spool was not released")
 	}
 }
 
-// peakWriter counts bytes and samples the heap now and then.
+// peakWriter counts bytes and samples the heap at every every-th write.
 type peakWriter struct {
 	n     int
 	calls int
+	every int
 	peak  uint64
 }
 
 func (p *peakWriter) Write(b []byte) (int, error) {
 	p.n += len(b)
-	if p.calls++; p.calls%256 == 0 {
+	if p.calls++; p.calls%p.every == 0 {
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		p.peak = max(p.peak, ms.HeapAlloc)

@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/nicolasacchi/metamusic/internal/dsp"
@@ -121,18 +123,45 @@ func parityCases() map[string]struct {
 	}
 }
 
+// shortFrames is the length a long parity signal is cut to at one block size under -short: 2.5 s puts the one boundary of the
+// default block 7232 frames before the end, 1 s is cut three times by 4096 and 66 times by 241. Both keep whole cycles of the
+// 440 Hz sines, so no mean moves across the DC threshold, and both leave every case its branch: at 1 s the click signals still
+// need the lowered target (at 0.5 s "limited and lowered" no longer does).
+func shortFrames(block int) int {
+	if block >= StreamBlock {
+		return 5 * testRate / 2
+	}
+	return testRate
+}
+
 // TestFinishStream_MatchesFinish: the streamed finish is Finish, bit for bit, at the default block size and at block sizes that put
 // the detector's look-ahead, the limiter's look-ahead and the loudness steps across block boundaries.
+//
+// Under -short the matrix is thinner, because all of it takes twice the 3 s a test of the fast tier has
+// (.github/workflows/weekly.yml): a long signal is cut to shortFrames, runs at the default block size and at one of the four
+// sizes after it, taken in turn. Every case and every block size stays; the short signals run at all six, as without -short.
 func TestFinishStream_MatchesFinish(t *testing.T) {
 	if raceEnabled && testing.Short() {
 		t.Skip("heavy DSP test: skipped with -short under the race detector")
 	}
-	for _, block := range []int{StreamBlock, 4096, 1000, 997, 241, 7} {
+	cases := parityCases() // built once: nothing writes to them (Finish gets a clone, the stream only reads)
+	names := slices.Sorted(maps.Keys(cases))
+	const turns = 4 // 4096, 1000, 997 and 241 take the long signals in turn under -short
+	for bi, block := range []int{StreamBlock, 4096, 1000, 997, 241, 7} {
 		t.Run("", func(t *testing.T) {
 			withBlock(t, block)
-			for name, c := range parityCases() {
+			long := 0
+			for _, name := range names {
+				c := cases[name]
 				if block < 241 && len(c.b.Ch[0]) > 20000 {
 					continue // a 7-frame block over a 100 000 frame signal only repeats the point
+				}
+				if testing.Short() && len(c.b.Ch[0]) > 20000 {
+					if long++; bi > 0 && long%turns != bi%turns {
+						continue
+					}
+					n := min(shortFrames(block), len(c.b.Ch[0]))
+					c.b.Ch[0], c.b.Ch[1] = c.b.Ch[0][:n], c.b.Ch[1][:n]
 				}
 				requireSame(t, name, c.b, c.in)
 			}

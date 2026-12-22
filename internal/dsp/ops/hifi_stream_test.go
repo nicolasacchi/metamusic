@@ -15,10 +15,16 @@ import (
 
 // TestRunTo_HifiStreamsFromDisk renders 150 s through master, widen and binaural with file scratch and requires the heap to stay
 // near the input (16 bytes a frame, which the job holds), not at the 100 bytes a frame of the in-memory finish and the operators'
-// own copies. The input is a decorrelated pair so widen really renders.
+// own copies. The input is a decorrelated pair so widen really renders. Under -short it is 60 s (15 blocks) with the bound in
+// proportion, 9.6 MiB: 21 bytes a frame at either length.
 func TestRunTo_HifiStreamsFromDisk(t *testing.T) {
 	d4SkipHeavy(t) // the race detector also changes what the heap counts
-	const rate, secs = 8000, 150
+	const rate = 8000
+	secs := 150
+	if testing.Short() {
+		secs = 60
+	}
+	bound := int64(24<<20) * int64(secs) / 150
 	n := secs * rate
 	x := dsptest.Dual(rate, dsptest.Pink(1, n))
 	x.Ch[1] = dsptest.Pink(2, n)
@@ -37,8 +43,8 @@ func TestRunTo_HifiStreamsFromDisk(t *testing.T) {
 		if rep.Frames < int64(n) || int64(w.n) != 6*rep.Frames {
 			t.Fatalf("%s: %d frames, %d bytes", kind, rep.Frames, w.n)
 		}
-		if used := int64(w.peak) - int64(base.HeapAlloc); used > 24<<20 {
-			t.Errorf("%s: heap grew by %d MiB beyond the %d MiB input while finishing, want < 24 MiB", kind, used>>20, inBytes>>20)
+		if used := int64(w.peak) - int64(base.HeapAlloc); used > bound {
+			t.Errorf("%s: heap grew by %d MiB beyond the %d MiB input while finishing, want < %d MiB", kind, used>>20, inBytes>>20, bound>>20)
 		}
 		if j.Scratch.(*dirScratch).live != 0 {
 			t.Errorf("%s: a spool was not released", kind)
@@ -85,7 +91,7 @@ func hifiPair(rate, n int, mix float64) pcm.Buffer {
 // safety.FinishStream, the report measured on the delivered blocks) give the bytes, the report and the units of the in-memory Run,
 // with block sizes that cut the filters, the all-pass rings, the correlation segments and the convolution partitions in awkward
 // places. The cases cover each branch: filters only, compressor, the guard lowering the strength, the guard passing through, a
-// room with a long tail, no room, the parametric model.
+// room with a long tail, no room, the parametric model. Under -short each case runs at one of the three sizes.
 func TestHifiStream_MatchesInMemory(t *testing.T) {
 	d4SkipHeavy(t)
 	const rate = 8000
@@ -112,7 +118,7 @@ func TestHifiStream_MatchesInMemory(t *testing.T) {
 		{"binaural dry", KindBinaural, `{"room":"none"}`, 0.5},
 		{"binaural parametric", KindBinaural, `{"model":"parametric","preset":"wide","room":"studio","tail_s":0.2}`, 0.5},
 	}
-	for _, c := range cases {
+	for i, c := range cases {
 		x := hifiPair(rate, n, c.mix)
 		job := func() Job {
 			return Job{Kind: c.kind, Rate: rate, Seed: 3, Params: json.RawMessage(c.params), Inputs: []Input{{Buf: x}}, TargetLUFS: -16, RefLUFS: -20, Meter: &dsp.Meter{}}
@@ -128,7 +134,11 @@ func TestHifiStream_MatchesInMemory(t *testing.T) {
 		}
 		want.PCMSHA256 = sum
 		wantJSON, _ := json.Marshal(want)
-		for _, block := range []int{997, 4096, 5000} {
+		blocks := []int{997, 4096, 5000}
+		if testing.Short() {
+			blocks = blocks[i%3 : i%3+1] // one size a case, in turn: each of the four kinds still meets all three
+		}
+		for _, block := range blocks {
 			old := hifiBlock
 			hifiBlock = block
 			sc := &memScratch{}
@@ -154,20 +164,25 @@ func TestHifiStream_MatchesInMemory(t *testing.T) {
 }
 
 // TestHifiStream_D5JobsAcrossBlocks: the dispatcher's own jobs of every kind (the d5 golden inputs: pairs with alignment, a shepard, a
-// glacier) are the same through RunTo at block sizes that cut the verbatim parts of a morph, as through Run.
+// glacier) are the same through RunTo at block sizes that cut the verbatim parts of a morph, as through Run. Under -short the jobs
+// are the half-rate ones of d5StreamJob and each kind runs at one of the two sizes.
 func TestHifiStream_D5JobsAcrossBlocks(t *testing.T) {
 	d4SkipHeavy(t)
-	for _, kind := range Kinds() {
-		out, want, err := Run(context.Background(), d5Job(t, kind))
+	for i, kind := range Kinds() {
+		out, want, err := Run(context.Background(), d5StreamJob(t, kind))
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
 		want.PCMSHA256 = d5Hash(t, out)
 		wantJSON, _ := json.Marshal(want)
-		for _, block := range []int{997, 5000} {
+		blocks := []int{997, 5000}
+		if testing.Short() {
+			blocks = blocks[i%2 : i%2+1] // one size a kind, in turn: every job is still cut into blocks, and each size cuts some
+		}
+		for _, block := range blocks {
 			old := hifiBlock
 			hifiBlock = block
-			j := d5Job(t, kind)
+			j := d5StreamJob(t, kind)
 			j.Scratch = &memScratch{}
 			var w hashWriter
 			got, err := RunTo(context.Background(), j, &w)
