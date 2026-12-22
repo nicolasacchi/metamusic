@@ -169,6 +169,18 @@ describe("a media error on a local source", () => {
     expect(el.currentTime).toBe(120);
   });
 
+  test("a pause while the signed link is minted is kept", async () => {
+    const { p, el, flush } = setup({ locals: { a: loc("a") } });
+    p.play("a", ["a"]);
+    await flush();
+    el.fail(2);
+    p.pause();
+    await flush();
+    expect(el.src).toBe("/media/a.flac?exp=1");
+    expect(el.paused).toBe(true);
+    expect(p.playIntent).toBe(false);
+  });
+
   test("the suspect file is not retried on the same page life", async () => {
     const { p, el, calls, flush } = setup({ locals: { a: loc("a") } });
     p.play("a", ["a"]);
