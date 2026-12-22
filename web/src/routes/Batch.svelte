@@ -5,7 +5,7 @@
   import BatchCard from "../lib/components/BatchCard.svelte";
   import JobRow from "../lib/components/JobRow.svelte";
   import { pushToast } from "../lib/judge.svelte";
-  import { POLL_MS, followBatch, type Viewer } from "../lib/jobState";
+  import { POLL_MS, followBatch, newestLoad, type Viewer } from "../lib/jobState";
   import { player } from "../lib/player.svelte";
   import PodList from "../lib/components/PodList.svelte";
   import { podErrorCodes, shouldPollPods } from "../lib/bulkView";
@@ -46,41 +46,41 @@
     }
   }
 
-  let loadSeq = 0;
-  /** False when the batch could not be read. An answer overtaken by a newer load is dropped: it may be older than what is shown. */
-  async function load(): Promise<boolean> {
-    const mine = ++loadSeq;
-    try {
-      const r = await api.GET("/api/batches/{id}", { params: { path: { id } } });
-      if (mine !== loadSeq) return true;
-      if (r.data) {
-        batch = r.data;
-        error = "";
-        void loadPods();
-        return true;
+  const load = newestLoad<Batch>(
+    async () => {
+      try {
+        const r = await api.GET("/api/batches/{id}", { params: { path: { id } } });
+        return r.data ? { data: r.data } : { error: r.error?.message ?? "Could not load the batch" };
+      } catch {
+        return { error: "Could not load the batch" };
       }
-      error = r.error?.message ?? "Could not load the batch";
-    } catch {
-      if (mine !== loadSeq) return true;
-      error = "Could not load the batch";
-    }
-    return false;
-  }
-  // Follows the batch while mounted: a take that changes state shows at once (wait_for_job), everything else within 5 s.
+    },
+    (r) => {
+      if ("error" in r) return void (error = r.error);
+      batch = r.data;
+      error = "";
+      void loadPods();
+    },
+  );
+  // Follows the batch while mounted and visible: a change of a watched take (watchedJobs) shows at once through wait_for_job,
+  // everything else within 5 s.
   $effect(() => {
     const ac = new AbortController();
     void followBatch({
       load,
       batch: () => batch,
-      wait: async (job) => {
+      wait: async (job, signal) => {
         try {
-          const r = await api.GET("/api/jobs/{id}/wait", { params: { path: { id: job.id }, query: { since_state: job.state, timeout_s: POLL_MS / 1000 } }, signal: ac.signal });
+          const r = await api.GET("/api/jobs/{id}/wait", { params: { path: { id: job.id }, query: { since_state: job.state, timeout_s: POLL_MS / 1000 } }, signal });
           return r.data !== undefined;
         } catch {
           return false;
         }
       },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      visible: async () => {
+        while (document.hidden) await new Promise<void>((res) => document.addEventListener("visibilitychange", () => res(), { once: true }));
+      },
       signal: ac.signal,
     });
     return () => ac.abort();
