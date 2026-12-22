@@ -49,13 +49,13 @@ test("a rendered Song shows its cards, a rated take can be pinned and unpinned",
   await expect(c.getByTestId("pick-badge")).toContainText("Pinned");
   await expect(page.getByTestId("pick-badge")).toHaveCount(1);
   await expect(page.getByTestId("pick-event").filter({ hasText: /·\s*pinned\s*$/ }).first()).toBeVisible();
-  expect((await getSong(request, s.songId)).pick.pinned_take_id).toBe(target);
+  expect((await getSong(request, s.songId)).pick?.pinned_take_id).toBe(target);
 
   // unpin: the pin control comes back and the history says so
   await c.getByTestId("unpin").click();
   await expect(c.getByTestId("pin")).toBeVisible();
   await expect(page.getByTestId("pick-event").filter({ hasText: "unpinned" }).first()).toBeVisible();
-  expect((await getSong(request, s.songId)).pick.pinned_take_id).toBeNull();
+  expect((await getSong(request, s.songId)).pick?.pinned_take_id).toBeNull();
 
   // the full history (list_pick_events) holds the pin and the unpin
   await page.getByTestId("pick-history-all").click();
@@ -101,8 +101,8 @@ test("a dismissed proposal leaves the Pick alone", async ({ page, request, playw
   await page.getByTestId("proposal-dismiss").click();
   await expect(page.getByTestId("proposal")).toHaveCount(0);
   const after = await getSong(request, s.songId);
-  expect(after.pick.pinned_take_id).toBeNull();
-  expect(after.pick.take_id).toBe(before.pick.take_id);
+  expect(after.pick?.pinned_take_id).toBeNull();
+  expect(after.pick?.take_id).toBe(before.pick?.take_id);
   expect(after.proposals.filter((p) => p.state === "open")).toHaveLength(0);
 });
 
@@ -118,7 +118,7 @@ test("an agent proposal appears on the Song and Accept pins it", async ({ page, 
   await prop.getByTestId("proposal-accept").click();
   await expect(card(page, target).getByTestId("pick-badge")).toContainText("Pinned");
   await expect(page.getByTestId("proposal")).toHaveCount(0);
-  expect((await getSong(request, s.songId)).pick.pinned_take_id).toBe(target);
+  expect((await getSong(request, s.songId)).pick?.pinned_take_id).toBe(target);
 });
 
 test("the Song title and angle can be edited from the page", async ({ page, request }) => {
