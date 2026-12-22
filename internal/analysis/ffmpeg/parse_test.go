@@ -178,7 +178,7 @@ func TestVersionToken(t *testing.T) {
 
 // TestParseLoudness_MomentaryNaN pins the e2e evidence (CI run 45107923188) and the production tools: score renders (music, then a
 // 3 s tail of exact digital silence) analysed by ffmpeg print a NaN momentary value on every frame whose 400 ms window is silent,
-// while S, I and the peaks stay finite. n9.0.2 (the CI tool) prints "nan", the alpine 3.24 ffmpeg 8.1.3 of the app image prints
+// while S, I and the peaks stay finite. n9.0.2 (the CI tool) prints "nan", the ffmpeg 8.1.3 of the alpine 3.24 app image prints
 // "-nan" (rendered with FluidR3_GM and fluidsynth 2.5.4); the fixtures are those outputs verbatim. The per-frame momentary value is
 // not used, so it must not fail the ingest; the final values still come from the last frame.
 func TestParseLoudness_MomentaryNaN(t *testing.T) {

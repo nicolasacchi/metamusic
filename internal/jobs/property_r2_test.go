@@ -14,6 +14,9 @@ import (
 // worker reached either channel completes exactly once, its uploads were received through a verified route, and nothing of a
 // presigned URL or the bucket credentials reaches a row. The ledger invariants of the property suite run after every commit.
 func TestProperty_FallbackNeverLosesAVerifiedResult(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy: runs full timelines on the fake provider") // every seed skips in newPropEnv, and the routes check below would then fail
+	}
 	t.Parallel()
 	var viaApp, viaBucket, mixed atomic.Int64
 	t.Run("seeds", func(t *testing.T) {

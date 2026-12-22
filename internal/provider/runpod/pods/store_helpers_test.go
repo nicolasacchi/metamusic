@@ -130,6 +130,45 @@ func TestMarkLost(t *testing.T) {
 	}
 }
 
+func TestEndedLiveSince(t *testing.T) {
+	t.Parallel()
+	bound := rigNow.Add(11 * time.Minute)
+	for _, tc := range []struct {
+		name string
+		move *pods.Move // the pod's ending move; nil: it is still booting
+		to   string
+		note string // an event that is no move (no to_state), appended a minute after the bound
+		want bool
+	}{
+		{"ended 1 ms before the bound", &pods.Move{At: bound.Add(-time.Millisecond), Event: "orphaned"}, pods.StateOrphaned, "", false},
+		{"ended exactly at the bound", &pods.Move{At: bound, Event: "stop"}, pods.StateTerminating, "", true},
+		{"found gone after the bound", &pods.Move{At: bound.Add(time.Minute), Event: pods.EventGoneUnexpectedly}, pods.StateTerminating, "", false},
+		{"ended before the bound, DELETE sent after it", &pods.Move{At: bound.Add(-time.Minute), Event: "stop"}, pods.StateTerminating, "delete_sent", false},
+		{"not ended", nil, "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newSRig(t)
+			ctx := context.Background()
+			r.pod(rigPod, "mm-0190aaaaaaaa", pods.StateBooting)
+			if tc.move != nil {
+				if err := pods.Transition(ctx, r.st.W, rigPod, pods.StateBooting, tc.to, *tc.move); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.note != "" {
+				if err := pods.AppendEvent(ctx, r.st.W, rigPod, pods.Event{At: bound.Add(time.Minute), Event: tc.note}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := pods.EndedLiveSince(ctx, r.st.R, rigPod, bound)
+			if err != nil || got != tc.want {
+				t.Errorf("EndedLiveSince = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestSafetyLogAndEvents(t *testing.T) {
 	t.Parallel()
 	r := newSRig(t)

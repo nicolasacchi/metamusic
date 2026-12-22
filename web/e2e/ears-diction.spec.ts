@@ -1,8 +1,7 @@
 // matrix: chrome-only because it is a server-side data flow (analyze, stored diction rows, marks, lexicon); the karaoke view is the shared Track card
-import { expect, test, type APIRequestContext, type Page } from "./fixtures";
-import { apiJSON, audioTime, openNav } from "./helpers";
+import { expect, test, type APIRequestContext, type Page, type TestInfo } from "./fixtures";
+import { allTracks, apiJSON, audioTime, openNav, ownTracks, type Item } from "./helpers";
 import { createHuman, estimate, pollBatch, allTerminal } from "./m3Api";
-import { ownTracks } from "./helpers";
 
 // The karaoke view and the Diction Lab (M5b W2). A take gets its listening check through the ordinary estimate and confirmation (the
 // e2e human confirms), the fake worker answers it, and the diction reads (get_track_diction, get_diction_lexicon) then have data.
@@ -29,6 +28,23 @@ async function analyze(request: APIRequestContext, id: string): Promise<void> {
 }
 
 const diction = (request: APIRequestContext, id: string) => apiJSON<{ lines: DictionLine[]; basis: string }>(request, "GET", `/api/tracks/${id}/diction`);
+
+/**
+ * A seed song take without a listening check, picked by whether it has a plan score. The karaoke is built from a listening check
+ * or, failing that, from the plan score (basis proportional: line times estimated from the timed sections); only a take with
+ * neither has none (docs/plans/2026-11-20-m5b-ears.md, "Karaoke on the Track page"). The pair ownTracks gives a project does not
+ * say which it is: one seed song take has a score, and it is the second of the Pixel 7 pair. The project's first take is left out,
+ * the tests of this file give it a check.
+ */
+async function unchecked(request: APIRequestContext, info: TestInfo, scored: boolean): Promise<Item> {
+  const [mine] = await ownTracks(request, info);
+  for (const t of await allTracks(request)) {
+    if (t.id === mine.id || !t.title.startsWith("Syn song")) continue;
+    const detail = await apiJSON<{ score: object | null }>(request, "GET", `/api/tracks/${t.id}`);
+    if ((detail.score !== null) === scored && (await request.get(`/api/tracks/${t.id}/tier-b`)).status() !== 200) return t;
+  }
+  throw new Error(`the e2e profile has a seed song take with no listening check and ${scored ? "a" : "no"} plan score`);
+}
 
 function watchConsole(page: Page): string[] {
   const errors: string[] = [];
@@ -117,12 +133,31 @@ test("a tap on a timed line plays from it, the line and the word at the playhead
   expect(errors).toEqual([]);
 });
 
-test("a take with no listening check shows no karaoke and asks nothing the server refuses", async ({ page, request }, info) => {
+test("a take with no listening check and no plan score shows no karaoke and asks nothing the server refuses", async ({ page, request }, info) => {
   const errors = watchConsole(page);
-  const [, other] = await ownTracks(request, info);
+  const other = await unchecked(request, info, false);
   await page.goto(`/tracks/${other.id}`);
   await expect(page.getByTestId("tierb-state")).toContainText("No listening check yet");
   await expect(page.getByTestId("karaoke")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a take with a plan score and no listening check lists its lines with times estimated from the plan", async ({ page, request }, info) => {
+  const errors = watchConsole(page);
+  const scored = await unchecked(request, info, true);
+  const want = await diction(request, scored.id);
+  expect(want.basis).toBe("proportional");
+  const timed = want.lines.filter((l) => l.start_s !== null).length;
+  expect(timed).toBeGreaterThan(0);
+
+  await page.goto(`/tracks/${scored.id}`);
+  await expect(page.getByTestId("tierb-state")).toContainText("No listening check yet");
+  const karaoke = page.getByTestId("karaoke");
+  await expect(karaoke).toHaveAttribute("data-basis", "proportional");
+  await expect(karaoke.getByTestId("karaoke-note")).toContainText("line times are estimated from the plan");
+  await expect(karaoke.getByTestId("karaoke-line")).toHaveCount(want.lines.length);
+  await expect(karaoke.locator('[data-testid="karaoke-line"][data-timing="estimated"]')).toHaveCount(timed);
+  await expect(karaoke.locator('[data-testid="karaoke-line"][data-timing="heard"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

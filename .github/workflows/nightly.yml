@@ -1,10 +1,17 @@
 name: nightly
 
-# The PR shards compile modernc.org/* (the transpiled SQLite stack) without race instrumentation; that is where about two thirds
+# The PR shards compile the transpiled SQLite stack (modernc.org libc, memory, mathutil, sqlite/lib) without race instrumentation; that is where about two thirds
 # of the suite CPU went. This runs the same shards with every package under -race, so nothing that policy leaves out goes
 # unwatched for more than a day. Same script as ci.yml (MM_FULL_RACE=1 drops the gcflags and weighs dsp/score as instrumented);
-# no coverage upload. 12 shards, not the PR's 6: with modernc and dsp/score instrumented the suite needs about twice the CPU,
-# and on 6 four-core runners every package of the heavier shards starved into the 12 m per-package timeout (run 43707033803).
+# no coverage upload. 12 shards, not the PR's 6: with modernc and dsp/score instrumented the suite needs about three times
+# the CPU (16266 s of go test against 5646), and on 6 four-core runners every package of the heavier shards starved into the
+# 12 m per-package timeout (run 43707033803).
+# The plan is not the PR's either: the "race" lines of scripts/ci-shard-weights.txt and scripts/ci-heavy-tests.txt weigh the
+# packages by what they cost here and split the slow ones further (internal/jobs 6 ways, not 2; internal/acceptance 10, not
+# 4; dsp/ops 8; transform 3; store, api and cmd/metamusic 2). With the PR splits a part of jobs or acceptance ran 10 to 11
+# of the 12 minutes on a good night (run 50470031660) and 9 of 12 nights timed out; now a part is planned at about 4. One
+# test cannot be split and gets 20 m, dsp/safety TestFinishStream_MatchesFinish (about 10 minutes here); the job's 45
+# leave room for it.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -34,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true

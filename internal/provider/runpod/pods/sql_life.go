@@ -108,6 +108,20 @@ func EventCount(ctx context.Context, db DB, podID, event string) (int, error) {
 	return n, err
 }
 
+// EventGoneUnexpectedly is the move to terminating of a pod found gone while it was believed to run.
+const EventGoneUnexpectedly = "gone_unexpectedly"
+
+// EndedLiveSince reports whether the loop began to end the pod (moved it to terminating or orphaned) at or after t while it still held it
+// for live: every such move but EventGoneUnexpectedly. That one is excluded because it records that the pod was read and found gone. The
+// moves to orphaned of a create whose outcome is unknown (create_ambiguous, create_interrupted) are made without reading the pod, but
+// they say nothing about whether it exists, so they count like the moves made after the pod was read as listed.
+func EndedLiveSince(ctx context.Context, db DB, podID string, t time.Time) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pod_events WHERE pod_id = ? AND to_state IN (?, ?) AND event <> ? AND at >= ?`,
+		podID, StateTerminating, StateOrphaned, EventGoneUnexpectedly, store.FormatTime(t)).Scan(&n)
+	return n > 0, err
+}
+
 // UnhandedAssignments lists the open, unhanded assignments of a batch.
 func UnhandedAssignments(ctx context.Context, db DB, batchID string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT attempt_id FROM pod_assignments WHERE batch_id = ? AND pod_id IS NULL AND done_at IS NULL ORDER BY queued_at, attempt_id`, batchID)

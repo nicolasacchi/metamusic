@@ -63,7 +63,7 @@ func ParseLoudness(r io.Reader) (analysis.Loudness, error) {
 			k, v, _ := strings.Cut(strings.TrimPrefix(line, "lavfi.r128."), "=")
 			if (k == "M" || k == "S") && isNaNText(v) {
 				// ffmpeg's ebur128 can print NaN for the momentary (or short-term) value of a frame whose whole window is digital
-				// silence: "nan" from n9.0.2, "-nan" from the 8.1.3 of the app image (Go's ParseFloat rejects the signed spelling).
+				// silence: "nan" from n9.0.2, "-nan" from the 8.1.3 of the app image up to Alpine 3.24 (Go's ParseFloat rejects the signed spelling).
 				// M is not used and an S frame without a value is skipped by flush; every other key, the final values included,
 				// must still be a number.
 				continue

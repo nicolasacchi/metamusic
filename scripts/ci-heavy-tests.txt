@@ -106,3 +106,164 @@
 ./internal/acceptance TestIntBListenerLeakSweep 100 3
 ./internal/acceptance TestIntBListenerSubsonicSweep 60 0
 ./internal/acceptance TestIntBFilterNotAnOracleByValue 40 2
+# BEGIN full-race lines: "race <pkg> <test> <seconds> <part> [timeout]" are the pins of the nightly (MM_FULL_RACE=1), for the
+# packages whose "race" line in scripts/ci-shard-weights.txt gives them another split; a package listed here takes these
+# pins and none of the above. The PR plan never reads them. The nightly log has no per-test times, so seconds are estimates:
+# the test's seconds in the PR run of the same commit (run 45157862977; parallel subtests count a quarter, four run at a
+# time) scaled by what its PR part took in nightly run 50470031660. Tests of 8 s or more are pinned, longest first onto the
+# least loaded part, counting what the name hash already puts there. Unlike the pins above a race pin must name a test that
+# exists (scripts/ci-selftest.sh): drop or re-pin the line when the test goes. scripts/ci-weights-refresh.sh write keeps the block.
+# timeout = the go test -timeout of the part the test is pinned to, instead of 12m. Only for one test that top-level sharding
+# cannot split and that does not fit: TestFinishStream_MatchesFinish is 6 sequential subtests (one per block size, the last
+# without the long signals), 59 s without -race and about 9.5 minutes with it. Its part took 613 s in run 50470031660 and
+# 441 to 673 s over the 14 nights to 2026-12-21; 20m keeps the slowest of them at 56 %. Every other dsp/safety test of 8 s
+# or more is pinned to the other part.
+race ./internal/acceptance TestAcceptance_M2b_SpectrogramBudget 182 6
+race ./internal/acceptance TestAcceptance_M2c_LossyPilot 130 4
+race ./internal/acceptance TestProperty_RecordInvariants_FullRig 100 1
+race ./internal/acceptance TestAcceptance_ScoreRenderTake 88 3
+race ./internal/acceptance TestNoSecretLeak 85 0
+race ./internal/acceptance TestAcceptance_T1_LoudnessSafe 71 2
+race ./internal/acceptance TestAcceptance_M2c_ReferenceFlac 64 8
+race ./internal/acceptance TestCanary_ScriptAgainstFake 64 5
+race ./internal/acceptance TestAcceptance_DeskAuditionReal 50 7
+race ./internal/acceptance TestAcceptance_T1_TakeShape 49 9
+race ./internal/acceptance TestAcceptance_T1_HiFi_Chain 45 5
+race ./internal/acceptance TestAgentsNeverSeeHumanNames 38 7
+race ./internal/acceptance TestAcceptance_L2_Mirror 36 9
+race ./internal/acceptance TestAcceptance_L3_MirrorScale 36 2
+race ./internal/acceptance TestAcceptance_T1_Deterministic 36 8
+race ./internal/acceptance TestAcceptance_DeskEditorFlow 35 3
+race ./internal/acceptance TestAcceptance_Ears_RenderWithListeningCheck 35 0
+race ./internal/acceptance TestAcceptance_T1_AgentFlow 32 1
+race ./internal/acceptance TestAcceptance_E2_ExtendTake 28 2
+race ./internal/acceptance TestAcceptance_T1_HiFi_LoudnessMatched 28 7
+race ./internal/acceptance TestMCP_DerivedIdempotency_AddComment 27 5
+race ./internal/acceptance TestAcceptance_M2b_TierAFlags 25 9
+race ./internal/acceptance TestAcceptance_M2c_RegistryDerived 25 8
+race ./internal/acceptance TestAcceptance_Bulk_AbsoluteDeadline 23 1
+race ./internal/acceptance TestAcceptance_T1_JoinsLibrary_Tape 23 0
+race ./internal/acceptance TestAcceptance_T1_MastersFrozen 23 4
+race ./internal/acceptance TestAcceptance_T1_VerifyCLI 23 3
+race ./internal/acceptance TestAcceptance_Ears_RecoverRecipe 21 7
+race ./internal/acceptance TestAcceptance_T1_HiFi_TakeShape 21 2
+race ./internal/acceptance TestIntBListenerSubsonicSweep 19 5
+race ./internal/acceptance TestNoSecretLeak_L2 18 3
+race ./internal/acceptance TestAcceptance_T1_HiFi_JoinsLibrary 17 0
+race ./internal/acceptance TestIntBSweepIsNotVacuous 17 9
+race ./internal/acceptance TestAcceptance_Bulk_Deadman 16 6
+race ./internal/acceptance TestAcceptance_Bulk_PodBatch 16 4
+race ./internal/acceptance TestAcceptance_T1_NoSpendRows 16 1
+race ./internal/acceptance TestAcceptance_T1_Quota 16 0
+race ./internal/acceptance TestAcceptance_T1_SameSpecReusesTake 16 8
+race ./internal/acceptance TestNoSecretLeak_M2c 16 8
+race ./internal/acceptance TestAcceptance_M6N_SimulatedNight 15 2
+race ./internal/acceptance TestAcceptance_T1_HiFi_SameSpecReuses 15 9
+race ./internal/acceptance TestT1_NoLeak 15 4
+race ./internal/acceptance TestAcceptance_M2a_AgentPerformsEveryUIAction 14 7
+race ./internal/acceptance TestAgentsNeverSeeHumanNames_L3 13 3
+race ./internal/acceptance TestIntBEditorLeakSweep 13 5
+race ./internal/acceptance TestAcceptance_DeskLoop 12 5
+race ./internal/acceptance TestAcceptance_DeskSpendFree 12 1
+race ./internal/acceptance TestAcceptance_M6N_NightFeedsMorningCrate 12 7
+race ./internal/acceptance TestAcceptance_T1_MorphSameLyrics 12 3
+race ./internal/acceptance TestAcceptance_E2_ReferenceRender 11 4
+race ./internal/acceptance TestAcceptance_Ears_AnalyzeChosenTake 11 0
+race ./internal/acceptance TestAcceptance_L3_EndToEnd_Agent 11 9
+race ./internal/acceptance TestM5_EveryDatabaseCallMayFail 11 2
+race ./internal/acceptance TestAcceptance_M3_MeterOverheadIsSettled 10 1
+race ./internal/acceptance TestL3Reads_NeverMutate 10 8
+race ./internal/acceptance TestNoSecretLeak_L3 10 6
+race ./internal/acceptance TestAcceptance_E2_EngineRTFLearning 9 5
+race ./internal/acceptance TestAcceptance_E2_RemixFromStem 9 1
+race ./internal/acceptance TestAcceptance_E2_RepaintRange 9 3
+race ./internal/acceptance TestAcceptance_M2c_PlainImportUnchanged 9 7
+race ./internal/acceptance TestIntBFilterNotAnOracleByState 9 0
+race ./internal/acceptance TestIntBListenerLeakSweep 8 8
+race ./internal/acceptance TestNoSecretLeak_E2 8 4
+race ./internal/dsp/ops TestRunTo_MatchesRun 179 3
+race ./internal/dsp/ops TestHifiStream_D5JobsAcrossBlocks 159 7
+race ./internal/dsp/ops TestHifiStream_MatchesInMemory 134 4
+race ./internal/dsp/ops TestRunTo_GlacierStreamsFromDisk 125 0
+race ./internal/dsp/ops TestRunTo_HifiStreamsFromDisk 110 5
+race ./internal/dsp/ops TestRun_Deterministic 108 2
+race ./internal/dsp/ops TestRun_Dispatch 74 6
+race ./internal/dsp/ops TestD5_Golden 69 1
+race ./internal/dsp/ops TestRun_Report 59 6
+race ./internal/dsp/ops TestUnits_MeterWithinModel 58 1
+race ./internal/dsp/ops TestRunTo_Errors 54 5
+race ./internal/dsp/ops TestOps_Signature 48 2
+race ./internal/dsp/ops TestD4_GoldenFMAOff 47 0
+race ./internal/dsp/ops TestD4_Golden 40 4
+race ./internal/dsp/ops TestD5_GoldenFMAOff 39 6
+race ./internal/dsp/ops TestOps_GlacierStreamingMemory 19 7
+race ./internal/dsp/ops TestBinaural_Deterministic 15 1
+race ./internal/dsp/ops TestBinaural_GoldenFMAOff 15 2
+race ./internal/dsp/ops TestHifi_Golden 10 4
+race ./internal/dsp/ops TestPolytempo_Converge 9 5
+race ./internal/jobs TestRunner_EveryDatabaseCallMayFail 265 1
+race ./internal/jobs TestProperty_SpendNeverExceedsCap 178 2
+race ./internal/jobs TestProperty_SpendNeverExceedsCap_Pods 150 4
+race ./internal/jobs TestIngestBridge_EveryDatabaseCallMayFail 63 0
+race ./internal/jobs TestService_EveryDatabaseCallMayFail 47 3
+race ./internal/jobs TestProperty_SpendNeverExceedsCap_RunPod 46 5
+race ./internal/jobs TestIngest_RecordsEngineRTF 33 0
+race ./internal/jobs TestReconciler_EveryDatabaseCallMayFail 22 3
+race ./internal/jobs TestIngest_KindCommitted_EveryDatabaseCallMayFail 20 3
+race ./internal/jobs TestProperty_SpendNeverExceedsCap_TwoEngines 19 5
+race ./internal/jobs TestRTF_GenerateNeedsDecideLearning 13 0
+race ./internal/jobs TestChaos_SubmitErrorsRunPod 12 3
+race ./internal/jobs TestTakeInfo_FailsClosedOnMalformedNeeds 12 0
+race ./internal/jobs TestIngest_NoHook_Unchanged 11 3
+race ./internal/jobs TestProperty_FallbackNeverLosesAVerifiedResult 11 5
+race ./internal/jobs TestTakeSpec_FromSpec 11 0
+race ./internal/jobs TestProperty_MandateNeverExceeded 9 3
+race ./internal/jobs TestRunner_NoCapacityFailsBatchRemainder 9 5
+race ./internal/jobs TestIngest_StemArtifact_UploadChanged 8 0
+race ./internal/dsp/safety TestFinishStream_MatchesFinish 577 0 20m
+race ./internal/dsp/safety TestFinishStream_ReLimit 43 1
+race ./internal/dsp/safety TestStreamLUFS_MatchesLUFS 13 1
+race ./internal/dsp/safety TestFinish_Ceiling 10 1
+race ./internal/dsp/safety TestFinish_LowersTarget 9 1
+race ./internal/dsp/safety TestFinish_Deterministic 8 1
+race ./internal/transform TestProperty_AnyTransformIsSafe 142 1
+race ./internal/transform TestChaos_OrphanMasterCrashWindow 139 2
+race ./internal/transform TestAcceptance_T1_RealChild 99 0
+race ./internal/transform TestChaos_KillChildAtProgress 85 0
+race ./internal/transform TestChaos_ChildMemoryBomb 55 1
+race ./internal/transform TestSupervisor_StallWindow 46 2
+race ./internal/transform TestChaos_ServerRestartMidRender 22 1
+race ./internal/transform TestBridge_LoudnessUnsafe 15 2
+race ./internal/transform TestAudition_EndToEnd 14 0
+race ./internal/transform TestChaos_DiskFullAtEncode 8 2
+race ./internal/api TestWebFixtures_M2b 74 0
+race ./internal/api TestSongView_RecordsCrates 30 1
+race ./internal/api TestF1bEditorListenerFailClosed 13 1
+race ./internal/api TestEditRecordSlots_Sequence_REST 12 1
+race ./internal/api TestMuseText_L2_OnlyInAllowlistedOps 12 1
+race ./internal/api TestVoice_REST 12 1
+race ./internal/store TestUpgrade_BillingBackend_FromEveryPriorSchema 53 0
+race ./internal/store TestUpgrade_E2_FromEveryPriorSchema 52 0
+race ./internal/store TestNoReplaceSQL 33 1
+race ./internal/store TestUpgrade_T1 20 1
+race ./internal/store TestReaderPoolIsQueryOnly 16 0
+race ./internal/store TestMigrate_ImageEqualsFromZero 14 1
+race ./internal/store TestMigration0008_UpgradeFromM3 12 0
+race ./internal/store TestBackfill_L3_UpgradePath 9 1
+race ./internal/store TestNoDeleteSQL 9 1
+race ./internal/store TestBackfill_L3_Idempotent 8 0
+race ./internal/store TestMigration0002_UpgradeFromM0 8 0
+race ./cmd/metamusic TestCLI_SeedSynthetic_E2EReferencesM4a 35 0
+race ./cmd/metamusic TestDev_FakeProviderEndToEnd 24 1
+race ./cmd/metamusic TestCLI_Analyze 18 0
+race ./cmd/metamusic TestSeedSynthetic_Guard 14 1
+race ./cmd/metamusic TestCLI_ImportSpreadLine 13 0
+race ./cmd/metamusic TestCLI_MCPStdio_Smoke 12 0
+race ./cmd/metamusic TestDspRun_Kinds 12 1
+race ./cmd/metamusic TestDspRun_Protocol 11 1
+race ./cmd/metamusic TestAcceptance_M2a_ExportPassesBatchValidator 10 0
+race ./cmd/metamusic TestCLI_ImportRunsTierA 10 0
+race ./cmd/metamusic TestDev_SeedsOnlyWhenEmpty 10 1
+race ./cmd/metamusic TestCLI_TransformVerify 9 1
+race ./cmd/metamusic TestServe_ShutdownReturnsLongPolls 9 0
+# END full-race lines

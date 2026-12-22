@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4.3-alpine@sha256:629e17411f1f129dbec3af78d5af9c9f2a937435c80349437206c6b0b7422373 AS web
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS web
 WORKDIR /src
 COPY openapi.json ./openapi.json
 WORKDIR /src/web
@@ -13,7 +13,7 @@ COPY web/ ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     if [ -f package.json ]; then bun run build; else mkdir -p dist; fi
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # BEGIN T1-I1 toolchain pin (D-T1-3d): the DSP goldens are bit-exact and GOAMD64=v3 lets the compiler emit FMA. v1 is Go's
 # default; it is set explicitly so a base-image change cannot move it, and the build fails below if the binary says otherwise.
@@ -39,7 +39,7 @@ RUN [ "$(go env GOARCH)" != amd64 ] \
 
 # C356: the soundfont is the Debian fluid-soundfont-gm package (FluidR3_GM, MIT), fetched by sha256 (ADD --checksum) from the
 # permanent snapshot; the extracted file has its own pin. Both pins equal scripts/tools.sh (TestDockerfile_SoundfontPinned).
-FROM alpine:3.24 AS soundfont
+FROM alpine:3.25 AS soundfont
 RUN apk add --no-cache binutils xz
 ADD --checksum=sha256:6f531493ac4e4d9772fd96b2488ea1790af81c196135fbdd25997da0781fc60e \
     https://snapshot.debian.org/archive/debian/20210909T084147Z/pool/main/f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb /sf/sf.deb
@@ -48,7 +48,7 @@ RUN cd /sf && ar x sf.deb data.tar.xz && tar -xJf data.tar.xz ./usr/share/sounds
  && echo "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0  usr/share/sounds/sf2/FluidR3_GM.sf2" | sha256sum -c - \
  && install -m 0444 usr/share/sounds/sf2/FluidR3_GM.sf2 /out/FluidR3_GM.sf2
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ffmpeg flac fluidsynth ca-certificates tzdata \
  && adduser -D -u 1000 -h /state metamusic \
  && mkdir -p /state/data /state/backup && chown -R 1000:1000 /state

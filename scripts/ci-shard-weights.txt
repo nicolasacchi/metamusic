@@ -144,3 +144,58 @@
 ./internal/enginetrial 10
 ./internal/suites 10
 # END E2-I1 weights
+# BEGIN full-race lines: "race <pkg> <weight> [split K]" replaces the package's line above when the plan is for the nightly
+# (MM_FULL_RACE=1, scripts/ci-go-test.sh); the PR plan never reads them. The weights above are seconds of a PR run, where
+# the transpiled SQLite stack (modernc.org libc, memory, mathutil, sqlite/lib) and dsp/score are not instrumented; with
+# everything under -race a package costs up to 10x as much (dsp/ops: 154 s in a PR run, 1525 s here), so those weights
+# neither balance the nightly's shards nor say how many parts it needs.
+# weight = wall seconds of the package in nightly run 50470031660 (2026-12-19, green, 12 shards, 16266 s in all), summed over
+# its parts; every package of 100 s or more is listed, the others keep the line above (times 12 for dsp/score).
+# split K = the parts that keep each one near 4 minutes of the 12 m per-package timeout (5.5 for the part of internal/jobs
+# that holds its longest test). The same part varies by half from night to night (internal/dsp/safety 0/2: 441 to 673 s over
+# the 14 nights to 2026-12-21), and with the PR splits the parts of internal/jobs (667 and 660 s in that run) and of
+# internal/acceptance (553, 460, 548, 603 s) ran into the timeout on 9 nights of 12. internal/store, internal/api and
+# cmd/metamusic are whole in the PR plan; they took up to 565, 464 and 486 s on a slow night, so the nightly halves them.
+# A package with race pins in scripts/ci-heavy-tests.txt takes those, any other keeps its pins (provenance, analysis).
+# Hand-kept: scripts/ci-weights-refresh.sh write regenerates the lines above from a PR run and carries this block over as it
+# is. To re-measure, read the "ok <pkg> <seconds>s" lines of a green nightly (gh run view <id> --log).
+race ./internal/acceptance 2164 10
+race ./internal/dsp/ops 1525 8
+race ./internal/jobs 1327 6
+race ./internal/dsp/safety 715 2
+race ./internal/transform 715 3
+race ./internal/api 427 2
+race ./internal/store 405 2
+race ./internal/provenance 402 3
+race ./cmd/metamusic 328 2
+race ./internal/mcpgen 294
+race ./internal/diction 271
+race ./internal/criticbench 256
+race ./internal/analysis 250 2
+race ./internal/nextactions 241
+race ./internal/ears 233
+race ./internal/library/librarytest 217
+race ./internal/sounds 205
+race ./internal/records 203
+race ./internal/tape 190
+race ./internal/trackctx 188
+race ./internal/duels 184
+race ./internal/features 181
+race ./internal/library 172
+race ./internal/generation 171
+race ./internal/crates 170
+race ./internal/albums 169
+race ./internal/spend 164
+race ./internal/backup 154
+race ./internal/importer 153
+race ./internal/subsonic 153
+race ./internal/desk 148
+race ./internal/atlas 134
+race ./internal/media/cover 133
+race ./internal/songs 131
+race ./internal/morning 125
+race ./internal/recordview 123
+race ./internal/upload 122
+race ./internal/app 112
+race ./internal/nightshift 105
+# END full-race lines

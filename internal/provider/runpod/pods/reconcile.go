@@ -34,10 +34,13 @@ func (l *Lifecycle) reconcilePod(ctx context.Context, row Row, st provider.State
 	if !l.keyPresent() {
 		return l.keyAbsent(ctx, row)
 	}
-	if err := l.checkTrips(ctx, row); err != nil {
+	gone, err := l.checkTrips(ctx, row)
+	if err != nil {
 		return err
 	}
 	switch {
+	case gone:
+		return l.finish(ctx, row)
 	case row.State == StateTerminating || row.State == StateOrphaned:
 		return l.drain(ctx, row)
 	case row.Kind == KindCanary:
@@ -63,16 +66,17 @@ func (l *Lifecycle) keyAbsent(ctx context.Context, row Row) error {
 }
 
 // checkTrips applies the two time-based trips of C396.3 to a live pod: still listed at deadline + PodOverrunGraceS, and not confirmed gone by
-// the dead-man plus a minute after its last sign of life.
-func (l *Lifecycle) checkTrips(ctx context.Context, row Row) error {
+// the dead-man plus a minute after its last sign of life (deadman). gone: the dead-man check found the pod gone, so it only has to be
+// finished.
+func (l *Lifecycle) checkTrips(ctx context.Context, row Row) (gone bool, err error) {
 	now := l.now()
 	if !now.Before(row.DeadlineAt.Add(spend.PodOverrunGraceS * time.Second)) {
 		if err := l.trip(ctx, row.ID, TripOverrun, map[string]any{"pod": row.Name, "state": row.State}); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if row.State != StateTerminating && row.State != StateOrphaned {
-		return nil
+		return false, nil
 	}
 	base := row.CreateSentAt
 	switch {
@@ -82,9 +86,40 @@ func (l *Lifecycle) checkTrips(ctx context.Context, row Row) error {
 		base = row.RunningSeenAt
 	}
 	if base != nil && !now.Before(base.Add(l.o.Deadman+time.Minute)) {
-		return l.trip(ctx, row.ID, TripDeadman, map[string]any{"pod": row.Name, "state": row.State})
+		return l.deadman(ctx, row, base.Add(l.o.Deadman+time.Minute))
 	}
-	return nil
+	return false, nil
+}
+
+// deadman opens pod_deadman for a terminating or orphaned pod whose bound has passed, unless the pod is proven to have been gone by then
+// (gone). The trip says that the agent's dead-man and the server's DELETE are both unproven (C396.3). Two cases:
+//
+//   - The loop began to end the pod at or after the bound (EndedLiveSince): it was still held for live then and, unless the move was
+//     the orphaning of a create with an unknown outcome, read as listed in that pass, so it was still listed after the bound. Its
+//     absence now is the work of the loop's DELETE and proves nothing: the trip stands, without a read.
+//   - The loop began to end it before the bound: the bound then passed while the app itself was away (a restart, an outage), or the
+//     passes ran and the pod stayed listed up to the bound. One read decides, before this pass's DELETE: found gone, the stop, the
+//     DELETE or the pod's own dead-man ended it and that is no trip; still listed, or unreadable, it trips. A pod orphaned by a
+//     create with an unknown outcome is read like any other once its id is known (the name sweep or an earlier drain recorded it);
+//     while the id is unknown there is nothing to read and it trips.
+func (l *Lifecycle) deadman(ctx context.Context, row Row, bound time.Time) (gone bool, err error) {
+	if l.tripKnown(row.ID, TripDeadman) {
+		return false, nil
+	}
+	late, err := EndedLiveSince(ctx, l.o.Store.R, row.ID, bound)
+	if err != nil {
+		return false, err
+	}
+	if !late {
+		_, gone, err = l.observe(ctx, row)
+		switch {
+		case errors.Is(err, store.ErrLeaseLost), errors.Is(err, store.ErrLeaseShort):
+			return false, err // nothing was read: the next pass decides
+		case err == nil && gone:
+			return true, nil
+		}
+	}
+	return false, l.trip(ctx, row.ID, TripDeadman, map[string]any{"pod": row.Name, "state": row.State})
 }
 
 // observe reads the pod at RunPod. gone: it does not exist (or is TERMINATED). A refused key trips pod_access.
@@ -219,6 +254,18 @@ func (l *Lifecycle) restart(ctx context.Context, row Row) error {
 
 // stopReason says why a pod must stop now ("" = it must not): the armed window is over, the batch's deadline is near, the batch has no unfinished
 // job, or it is ready, has sat idle for IdleS and no job of the batch is live or soon claimable (C396.3).
+//
+// Soon claimable is a queued job whose next_attempt_at lies within IdleS of now, on either side. One that has been claimable for a whole
+// IdleS while the pod sat idle is not being claimed: the runner is held by something the pod cannot wait out inside its reserve (an
+// ambiguous attempt left by a runner crash keeps the backend's one worker slot until its upload window closes, hours later). Such a pod
+// stops like any idle one; the take, once it is submitted, gets the batch's re-creation.
+//
+// The bound: the pod stops IdleS after it went idle, or IdleS after the last queued job it waited for became claimable, whichever is
+// later. Waiting up to 2 x IdleS for a job that is then claimed is the look-ahead of C396.3; a job that is never claimed adds one IdleS,
+// so a single job holds an idle pod at most 3 x IdleS (due 2 x IdleS after the pod went idle), and jobs due at staggered times each
+// extend it again. pod_overhead (C393.1) holds one IdleS; the rest comes out of SlackS, then out of what the pod left of BootS, K and
+// the overrun term. 3 x 120 s fits 120 + 300 s at the defaults. It does not fit with MM_POD_IDLE_S large against MM_POD_SLACK_S (600
+// and 60: up to 1800 s idle against 660 s), where such a wait can settle an excess; no configuration rule ties the two (C390.2).
 func (l *Lifecycle) stopReason(ctx context.Context, row Row, st provider.State) string {
 	now := l.now()
 	switch {
@@ -228,10 +275,11 @@ func (l *Lifecycle) stopReason(ctx context.Context, row Row, st provider.State) 
 		return "deadline"
 	}
 	var unfinished, live, soon int
+	idle := time.Duration(l.o.IdleS) * time.Second
 	err := l.o.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(state NOT IN ('completed','failed','cancelled','expired')), 0),
 		COALESCE(SUM(state NOT IN ('completed','failed','cancelled','expired','awaiting_confirmation','queued')), 0),
-		COALESCE(SUM(state = 'queued' AND next_attempt_at <= ?), 0) FROM jobs WHERE batch_id = ?`,
-		store.FormatTime(now.Add(time.Duration(l.o.IdleS)*time.Second)), row.BatchID).Scan(&unfinished, &live, &soon)
+		COALESCE(SUM(state = 'queued' AND next_attempt_at > ? AND next_attempt_at <= ?), 0) FROM jobs WHERE batch_id = ?`,
+		store.FormatTime(now.Add(-idle)), store.FormatTime(now.Add(idle)), row.BatchID).Scan(&unfinished, &live, &soon)
 	if err != nil {
 		l.o.Log.Warn("pod stop rule", "err", redact.Error(err))
 		return ""
@@ -242,34 +290,35 @@ func (l *Lifecycle) stopReason(ctx context.Context, row Row, st provider.State) 
 	if row.State != StateReady || live > 0 || soon > 0 || l.o.Queue.Len(row.BatchID) > 0 {
 		return ""
 	}
-	if since, err := l.idleSince(ctx, row); err == nil && !now.Before(since.Add(time.Duration(l.o.IdleS)*time.Second)) {
+	if since, working, err := l.idleSince(ctx, row); err == nil && !working && !now.Before(since.Add(idle)) {
 		return "idle"
 	}
 	return ""
 }
 
-// idleSince is when the pod last had work: the later of its last move to ready and the end of its last assignment.
-func (l *Lifecycle) idleSince(ctx context.Context, row Row) (time.Time, error) {
+// idleSince is when the pod last had work: the later of its last move to ready and the end of its last assignment. working: it holds a
+// take right now (handed since the last pass, the row not yet busy), whatever the state of that take's job.
+func (l *Lifecycle) idleSince(ctx context.Context, row Row) (since time.Time, working bool, err error) {
 	var ev, done sql.NullString
-	err := l.o.Store.R.QueryRowContext(ctx, `SELECT (SELECT MAX(at) FROM pod_events WHERE pod_id = ?1 AND to_state = 'ready'),
-		(SELECT MAX(done_at) FROM pod_assignments WHERE pod_id = ?1)`, row.ID).Scan(&ev, &done)
+	var open int
+	err = l.o.Store.R.QueryRowContext(ctx, `SELECT (SELECT MAX(at) FROM pod_events WHERE pod_id = ?1 AND to_state = 'ready'),
+		(SELECT MAX(done_at) FROM pod_assignments WHERE pod_id = ?1),
+		(SELECT COUNT(*) FROM pod_assignments WHERE pod_id = ?1 AND handed_at IS NOT NULL AND done_at IS NULL)`, row.ID).Scan(&ev, &done, &open)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
-	since := row.CreateSentAt
-	best := time.Time{}
-	if since != nil {
-		best = *since
+	if row.CreateSentAt != nil {
+		since = *row.CreateSentAt
 	}
 	for _, s := range []sql.NullString{ev, done} {
 		if !s.Valid {
 			continue
 		}
-		if t, err := store.ParseTime(s.String); err == nil && t.After(best) {
-			best = t
+		if t, err := store.ParseTime(s.String); err == nil && t.After(since) {
+			since = t
 		}
 	}
-	return best, nil
+	return since, open > 0, nil
 }
 
 // stop answers `stop` on the pod's next poll (state terminating) and deletes it after 60 s if it is still there (drain).
@@ -415,7 +464,7 @@ func (l *Lifecycle) findByName(ctx context.Context, name string) (string, error)
 
 // vanished handles a pod found gone while it was still believed to run: it ends through terminating, with its takes lost.
 func (l *Lifecycle) vanished(ctx context.Context, row Row, code string) error {
-	if err := l.toTerminating(ctx, row, code, "gone_unexpectedly", nil, false); err != nil {
+	if err := l.toTerminating(ctx, row, code, EventGoneUnexpectedly, nil, false); err != nil {
 		return err
 	}
 	row.State = StateTerminating
