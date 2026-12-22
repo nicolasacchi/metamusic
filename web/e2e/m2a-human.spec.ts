@@ -163,6 +163,12 @@ test.describe("pairing", () => {
       await tab.goto("/");
       await expect(tab).toHaveURL(/\/start\?expired=1/);
       await expect(tab.getByRole("status")).toContainText("session ended");
+
+      // paired again meanwhile, the stale tab's sign-in button opens the app and does not unpair the browser
+      await pairWith(ctx, await mintCode(page, name));
+      await tab.getByRole("button", { name: "Continue with sign-in" }).click();
+      await tab.waitForURL((u) => u.pathname === "/");
+      expect((await me(ctx)).kind).toBe("device");
     } finally {
       await ctx.close();
     }

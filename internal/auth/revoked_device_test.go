@@ -75,6 +75,76 @@ func (b *deviceBrowser) do(method, path string, form url.Values) (status int, lo
 	return res.StatusCode, res.Header.Get("Location"), string(raw)
 }
 
+func (b *deviceBrowser) deviceCookie() string {
+	b.t.Helper()
+	u, err := url.Parse(b.base)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for _, c := range b.c.Jar.Cookies(u) {
+		if c.Name == DeviceCookie {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+// The expired start page can outlive the state it reports (another tab paired the browser again, Back, an old link): on a
+// live device neither the page nor its sign-in button may cost the browser its valid cookie.
+func TestStart_ExpiredPageOnLiveDeviceKeepsIt(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"proxy", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			b, ds, id := pairBrowser(t, mode)
+			if _, err := ds.Revoke(ctx, human, id); err != nil {
+				t.Fatal(err)
+			}
+			if status, _, body := b.do("GET", "/start?expired=1", nil); status != 200 || !strings.Contains(body, "session ended") {
+				t.Fatalf("revoked: %d %s", status, body)
+			}
+			code, _, err := ds.CreatePairingCode(ctx, human, "Phone again")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, loc, _ := b.do("POST", "/auth/pair", url.Values{"code": {code}}); status != 303 || loc != "/" {
+				t.Fatalf("pairing again: %d %q", status, loc)
+			}
+			live := b.deviceCookie()
+
+			if status, loc, _ := b.do("POST", "/start", url.Values{}); status != 303 || loc != "/" {
+				t.Errorf("sign-in button of the stale tab: %d %q", status, loc)
+			}
+			if got := b.deviceCookie(); got != live {
+				t.Errorf("the live device cookie was dropped or changed (kept: %v)", got != "")
+			}
+			if status, loc, _ := b.do("GET", "/start?expired=1", nil); status != 302 || loc != "/" {
+				t.Errorf("expired page on a live device: %d %q", status, loc)
+			}
+			if status, _, body := b.do("GET", "/library", nil); status != 200 || body != "app" {
+				t.Errorf("the live device lost the app: %d %s", status, body)
+			}
+		})
+	}
+}
+
+// A cookie that could not be checked is not known to be dead: it is kept and the failure is reported.
+func TestStart_SignInKeepsDeviceItCannotCheck(t *testing.T) {
+	t.Parallel()
+	b, ds, _ := pairBrowser(t, "proxy")
+	live := b.deviceCookie()
+	if err := ds.st.R.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := b.do("POST", "/start", url.Values{}); status != 500 {
+		t.Errorf("status %d, want 500", status)
+	}
+	if b.deviceCookie() != live {
+		t.Error("an unverified device cookie was dropped")
+	}
+}
+
 // Whichever request of a revoked device meets the revocation first (a background API call, another tab's navigation, a
 // navigation that is itself replaced), the next navigation still ends on the expired start page, until the user signs in.
 func TestRevokedDevice_EveryNavigationEndsOnExpiredStart(t *testing.T) {
@@ -117,14 +187,13 @@ func TestRevokedDevice_EveryNavigationEndsOnExpiredStart(t *testing.T) {
 				if status, _, _ = b.do("POST", "/start", url.Values{}); status != 303 {
 					t.Fatalf("sign-in: %d", status)
 				}
-				u, err := url.Parse(b.base)
-				if err != nil {
-					t.Fatal(err)
+				if b.deviceCookie() != "" {
+					t.Fatal("the device cookie survived the choice to sign in")
 				}
-				for _, c := range b.c.Jar.Cookies(u) {
-					if c.Name == DeviceCookie {
-						t.Fatal("the device cookie survived the choice to sign in")
-					}
+				// the next navigation is an ordinary signed-out one: the login form, or the app's 401 where the edge signs in
+				status, loc, body = b.do("GET", "/library", nil)
+				if mode == "local" && (status != 303 || loc != "/auth/login") || mode == "proxy" && (status != 401 || body != "Not authenticated") {
+					t.Fatalf("after choosing to sign in: %d %q %s", status, loc, body)
 				}
 			})
 		}

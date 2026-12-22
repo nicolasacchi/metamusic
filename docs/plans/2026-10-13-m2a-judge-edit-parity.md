@@ -345,7 +345,7 @@ Resolution order (C3 table amended; rows 1–3 unchanged):
 | 4 | ClassUI, mode=proxy, edge + `Remote-User` rules hold | human (unchanged) |
 | 5 | ClassUI, mode=local, valid `mm_session` | human; `StepUpAt` from the session row |
 | 6 | ClassUI, rows 4/5 did not match, path **not** under `/human/`, `mm_dev` cookie present ⇒ read it; valid | device principal |
-| 7 | otherwise | anonymous. The middleware never clears a device cookie: one that was **read and rejected** in row 6 stays, refused on every request, so each later request (any tab, any order) gets the same answer; `POST /start` clears it and pairing again replaces it. After a rejection, HTML routes answer **303 `/start?expired=1`** in both modes; API routes keep 401 problem `UNAUTHENTICATED`, with `details.reason` `device_session_ended`, on which the SPA goes to `/start?expired=1`. A cookie under `/human/` (or on ClassMachine/ClassPublic paths) is never read. |
+| 7 | otherwise | anonymous. The middleware never clears a device cookie: one that was **read and rejected** in row 6 stays, refused on every request, so each later request (any tab, any order) gets the same answer; `POST /start` clears it (never a live one) and pairing again replaces it. After a rejection, HTML routes answer **303 `/start?expired=1`** in both modes; API routes keep 401 problem `UNAUTHENTICATED`, with `details.reason` `device_session_ended`, on which the SPA goes to `/start?expired=1`. A cookie under `/human/` (or on ClassMachine/ClassPublic paths) is never read. |
 
 `CrossOriginProtection` applies to device principals (cookie principal). A device cookie on ClassMachine
 or ClassPublic paths is never read. (rev 3) In M0's code the UI-class tail answers an unauthenticated
@@ -378,12 +378,13 @@ type PairingOptions struct {
 }
 func PairingHandler(o PairingOptions) http.Handler
 ```
-- `GET /start`: valid `mm_dev` ⇒ 302 `/`; local mode with a valid `mm_session` ⇒ 302 `/`; cookie
+- `GET /start`: valid `mm_dev` ⇒ 302 `/`, also with `?expired=1` (a stale page or link); local mode with a valid `mm_session` ⇒ 302 `/`; cookie
   `mm_start=sso` present ⇒ 302 `/` (proxy) or `/auth/login` (local); else a chooser page with two
   buttons — "Continue with sign-in" (a form POST to `/start` that sets `mm_start=sso`, 400 days,
   `SameSite=Lax`, then 303 to `/` or `/auth/login`) and "Pair this device" (link to `/pair`). With
-  `?expired=1` the page says the device session ended and clears `mm_start`. `POST /start` also clears
-  `mm_dev` (the edge routes a request that carries it past the sign-in) and applies
+  `?expired=1` the page says the device session ended and clears `mm_start`. `POST /start` with a valid
+  `mm_dev` ⇒ 303 `/`, nothing changed; else it also clears a rejected `mm_dev` (the edge routes a request
+  that carries it past the sign-in; a failed check ⇒ 500 page, cookie kept). It applies
   `CrossOriginProtection` (as `/auth/pair` does); a cross-site POST ⇒ 403 `CROSS_ORIGIN`.
 - `GET /pair`: form (code input `autocomplete="one-time-code"`, `inputmode="text"`, maxlength 9) plus
   `<script src="/pair.js" defer>`. `GET /pair.js` (static, embedded in `internal/auth`): copies
