@@ -457,21 +457,21 @@ func TestAcceptance_T1_CancelRunning(t *testing.T) {
 	tr := newT1Rig(t)
 	v := tr.CreateOK(glacierBody(tr.Info.Tx["A"], 20, 18)) // about 50 s of CPU: long enough to be caught mid-render
 	id := v["id"].(string)
+	work := filepath.Join(tr.DataDir, "incoming", "transform-"+id)
 	done := make(chan error, 1)
 	go func() { _, err := tr.Services.Transform.RunOne(context.Background()); done <- err }()
+	// the phase names the pipeline step and is written before the child is started, so wait for the process itself: a cancel
+	// that finds no child to kill would prove nothing
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		g := tr.Get(id)
-		if g["state"] == "running" && g["phase"] == "rendering" {
+		if g["state"] == "running" && g["phase"] == "rendering" && childAlive(work) {
 			break
 		}
 		if time.Now().After(deadline) || g["state"] == "done" || g["state"] == "failed" {
-			t.Fatalf("never saw the render running: %v", g)
+			t.Fatalf("never saw the render running with a live dsp-run child: %v", g)
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	if !childAlive(id) {
-		t.Fatal("no dsp-run child is alive while the row is running: the test is vacuous")
 	}
 	t0 := time.Now()
 	tr.H.OK(t, "POST", "/api/transforms/"+id+"/cancel", nil)
@@ -487,23 +487,24 @@ func TestAcceptance_T1_CancelRunning(t *testing.T) {
 	if n := tr.Count(`SELECT COUNT(*) FROM tracks WHERE id = ?`, id); n != 0 {
 		t.Error("a cancelled transform left a Take")
 	}
-	if _, err := os.Stat(filepath.Join(tr.DataDir, "incoming", "transform-"+id)); err == nil {
+	if _, err := os.Stat(work); err == nil {
 		t.Error("the work dir survived")
 	}
-	if childAlive(id) {
+	if childAlive(work) {
 		t.Error("a dsp-run child outlived the cancel")
 	}
 }
 
-// childAlive scans /proc for a dsp-run process working in this transform's dir.
-func childAlive(id string) bool {
+// childAlive scans /proc for a dsp-run process working in the work dir. The absolute dir is the key, not the transform id: the
+// fixture's ids are the same in every test process, so another run on this machine has a child with the same id.
+func childAlive(work string) bool {
 	ents, _ := os.ReadDir("/proc")
 	for _, e := range ents {
 		b, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
 		if err != nil {
 			continue
 		}
-		if s := string(b); strings.Contains(s, "dsp-run") && strings.Contains(s, "transform-"+id) {
+		if s := string(b); strings.Contains(s, "dsp-run") && strings.Contains(s, work) {
 			return true
 		}
 	}
