@@ -114,8 +114,9 @@ case "$cmd" in
     [ "${#plan[@]}" -gt 0 ] || { echo "ci-go-test: shard $s/$n is empty" >&2; exit 2; }
     whole=(); pids=(); fail=0
     # TestPerf_* budget tests run in the perf job (no race, no cover), not under -race -cover here (scripts/go-suite.sh).
-    # modernc.org/* (the transpiled SQLite stack, no project logic) is compiled without race instrumentation, as in
-    # `make check`; everything else, ours included, stays under -race. The nightly sets MM_FULL_RACE=1 for full instrumentation.
+    # The transpiled SQLite stack (modernc.org libc, memory, mathutil, sqlite/lib; no project logic) is compiled without race
+    # instrumentation, as in `make check`; everything else, the hand-written sqlite driver and ours included, stays under -race.
+    # The nightly sets MM_FULL_RACE=1 for full instrumentation.
     flags=(-timeout 12m -race -shuffle=on -cover -skip '^TestPerf_')
     [ "${MM_FULL_RACE:-0}" = 1 ] || flags+=(-gcflags=modernc.org/libc/...=-race=false -gcflags=modernc.org/memory=-race=false -gcflags=modernc.org/mathutil=-race=false -gcflags=modernc.org/sqlite/lib=-race=false) # the C side only, never the driver: see CHECK_GCFLAGS in the Makefile
     # With MM_GO_TIMINGS=<dir> every go test run also writes its `-json` event stream to <dir>/<name>.jsonl (the weights

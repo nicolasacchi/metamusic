@@ -33,7 +33,7 @@ const diction = (request: APIRequestContext, id: string) => apiJSON<{ lines: Dic
  * A seed song take without a listening check, picked by whether it has a plan score. The karaoke is built from a listening check
  * or, failing that, from the plan score (basis proportional: line times estimated from the timed sections); only a take with
  * neither has none (docs/plans/2026-11-20-m5b-ears.md, "Karaoke on the Track page"). The pair ownTracks gives a project does not
- * say which it is: one seed take has a score, and it is the second of the Pixel 7 pair. The project's first take is left out,
+ * say which it is: one seed song take has a score, and it is the second of the Pixel 7 pair. The project's first take is left out,
  * the tests of this file give it a check.
  */
 async function unchecked(request: APIRequestContext, info: TestInfo, scored: boolean): Promise<Item> {

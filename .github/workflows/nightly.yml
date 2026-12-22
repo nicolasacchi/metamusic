@@ -1,6 +1,6 @@
 name: nightly
 
-# The PR shards compile modernc.org/* (the transpiled SQLite stack) without race instrumentation; that is where about two thirds
+# The PR shards compile the transpiled SQLite stack (modernc.org libc, memory, mathutil, sqlite/lib) without race instrumentation; that is where about two thirds
 # of the suite CPU went. This runs the same shards with every package under -race, so nothing that policy leaves out goes
 # unwatched for more than a day. Same script as ci.yml (MM_FULL_RACE=1 drops the gcflags and weighs dsp/score as instrumented);
 # no coverage upload. 12 shards, not the PR's 6: with modernc and dsp/score instrumented the suite needs about three times
