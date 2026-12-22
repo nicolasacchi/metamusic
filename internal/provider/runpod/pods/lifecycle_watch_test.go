@@ -116,21 +116,70 @@ func TestReconcilePods_IdleStops(t *testing.T) {
 	}
 }
 
+// A queued job holds an idle pod only while the runner may still be about to claim it. One that has been claimable for a whole IdleS
+// while the pod sat idle is not being claimed (an ambiguous attempt left by a runner crash holds the backend's one worker slot until its
+// upload window closes, hours later): the pod must stop, or it bills up to its absolute deadline for takes that are never handed to it,
+// far beyond the pod_overhead reserve (one IdleS).
+func TestReconcilePods_IdleStopsWhenQueuedJobsStayUnclaimed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		claimable time.Duration // when the queued job becomes claimable, from the moment the pod is ready
+		ready     time.Duration // the pod still waits this long after it became ready ...
+		stopped   time.Duration // ... and is stopped by then
+	}{
+		{"claimable since before the pod was ready", -10 * time.Minute, 100 * time.Second, 160 * time.Second},
+		{"claimable 90 s after the pod was ready", 90 * time.Second, 200 * time.Second, 240 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLRig(t)
+			r.queue()
+			r.walkToReady()
+			r.drop() // nothing waits in the hand-out queue: the runner submitted no take
+			r.later(tc.claimable)
+			var at time.Duration
+			run := func(until time.Duration) pods.Row {
+				for at < until {
+					r.step(20 * time.Second)
+					at += 20 * time.Second
+					if r.row(r.batchID, 1, 1).State == pods.StateReady {
+						r.agent(1, idle()) // the pod stays alive
+					}
+				}
+				return r.row(r.batchID, 1, 1)
+			}
+			if row := run(tc.ready); row.State != pods.StateReady {
+				t.Fatalf("state %s after %s, want ready (events %s)", row.State, tc.ready, r.events(row.ID))
+			}
+			row := run(tc.stopped)
+			if row.State != pods.StateTerminating || !strings.Contains(r.events(row.ID), "stop") {
+				t.Fatalf("state %s after %s with the queued job unclaimed, want the idle stop (events %s)", row.State, tc.stopped, r.events(row.ID))
+			}
+			if got := r.str(`SELECT json_extract(detail_json, '$.reason') FROM pod_events WHERE pod_id = ? AND event = 'stop'`, row.ID); got != "idle" {
+				t.Errorf("stop reason %q, want idle", got)
+			}
+		})
+	}
+}
+
 func TestReconcilePods_WaitsForSoonClaimable(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		prep func(r *lrig)
+		name  string
+		steps int // of 40 s
+		prep  func(r *lrig)
 	}{
-		{"queued job claimable inside the idle window", func(r *lrig) {
+		// claimable from 90 s on: it holds the pod for IdleS more, to 210 s (TestReconcilePods_IdleStopsWhenQueuedJobsStayUnclaimed has the end)
+		{"queued job claimable inside the idle window", 5, func(r *lrig) {
 			r.drop()
 			r.exec(`UPDATE jobs SET next_attempt_at = ? WHERE batch_id = ?`, store.FormatTime(r.clk.Now().Add(90*time.Second)), r.batchID)
 		}},
-		{"a live job of the batch", func(r *lrig) {
+		{"a live job of the batch", 6, func(r *lrig) {
 			r.drop()
 			r.exec(`UPDATE jobs SET state = 'transferring' WHERE batch_id = ?`, r.batchID)
 		}},
-		{"a take still queued", func(r *lrig) { r.later(time.Hour) }},
+		{"a take still queued", 6, func(r *lrig) { r.later(time.Hour) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -138,7 +187,7 @@ func TestReconcilePods_WaitsForSoonClaimable(t *testing.T) {
 			r.queue()
 			r.walkToReady()
 			tc.prep(r)
-			for range 6 {
+			for range tc.steps {
 				r.step(40 * time.Second)
 				r.agent(1, state("busy"))
 			}
@@ -393,6 +442,63 @@ func TestReconcilePods_DeadmanTrip(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("trips %v, want pod_deadman", r.tripped())
+	}
+}
+
+// The dead-man trip says that neither the agent's dead-man nor the server's DELETE is proven. When the bound passes while the app
+// itself is away, the first pass after its return can prove it: a pod that ended itself is found gone, and that is no trip.
+func TestReconcilePods_NoDeadmanTripForAPodFoundGone(t *testing.T) {
+	t.Parallel()
+	r := newLRig(t)
+	r.queue()
+	r.walkToReady()
+	r.endJobs()
+	r.step(10 * time.Second) // the batch has nothing left: the stop is decided, to be answered on the pod's next poll
+	if got := r.row(r.batchID, 1, 1).State; got != pods.StateTerminating {
+		t.Fatalf("state %s, want terminating", got)
+	}
+	// the app is away for 15 minutes; the pod reaches nobody and its own dead-man ends it
+	r.clk.Advance(15 * time.Minute)
+	r.api.vanish(1)
+	r.tick()
+	row := r.row(r.batchID, 1, 1)
+	if row.State != pods.StateTerminated || row.GoneSeenAt == nil {
+		t.Fatalf("state %s, want terminated (events %s)", row.State, r.events(row.ID))
+	}
+	if got := r.tripped(); len(got) != 0 {
+		t.Errorf("trips %v for a pod that ended itself while the app was away, want none", got)
+	}
+}
+
+// The same outage with a pod that is still there (its dead-man failed) trips before the server's own DELETE removes the evidence, and so
+// does one whose fate cannot be read.
+func TestReconcilePods_DeadmanTripAfterAnOutage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		prep func(r *lrig)
+	}{
+		{"the pod is still listed", func(*lrig) {}},
+		{"the pod cannot be read", func(r *lrig) { r.api.getErr = errors.New("network unreachable") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLRig(t)
+			r.queue()
+			r.walkToReady()
+			r.endJobs()
+			r.step(10 * time.Second)
+			r.clk.Advance(15 * time.Minute)
+			tc.prep(r)
+			_ = r.l.Tick(context.Background()) // a failed read is an error of the pass
+			found := false
+			for _, x := range r.tripped() {
+				found = found || x == "pod_deadman"
+			}
+			if !found {
+				t.Errorf("trips %v, want pod_deadman", r.tripped())
+			}
+		})
 	}
 }
 

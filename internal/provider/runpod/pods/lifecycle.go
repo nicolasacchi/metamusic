@@ -269,13 +269,17 @@ func (l *Lifecycle) audit(ctx context.Context, op string, details map[string]any
 	}
 }
 
+// tripKnown reports whether this process already opened the trip of a pod and reason.
+func (l *Lifecycle) tripKnown(podID, reason string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.tripped[podID+"|"+reason]
+}
+
 // trip opens a trip once per pod and reason in this process (the trip itself is one open row per backend).
 func (l *Lifecycle) trip(ctx context.Context, podID, reason string, details map[string]any) error {
 	key := podID + "|" + reason
-	l.mu.Lock()
-	done := l.tripped[key]
-	l.mu.Unlock()
-	if done || l.o.Trip == nil {
+	if l.tripKnown(podID, reason) || l.o.Trip == nil {
 		return nil
 	}
 	if err := l.o.Trip(ctx, reason, details); err != nil {
