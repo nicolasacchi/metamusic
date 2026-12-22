@@ -14,8 +14,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-weights="$root/scripts/ci-shard-weights.txt"
-heavy="$root/scripts/ci-heavy-tests.txt"
+# (the two paths can be overridden, as in scripts/ci-weights-refresh.sh: scripts/ci-selftest.sh plans from copies)
+weights=${MM_WEIGHTS_FILE:-$root/scripts/ci-shard-weights.txt}
+heavy=${MM_HEAVY_FILE:-$root/scripts/ci-heavy-tests.txt}
 
 # unit lines: "<weight> <pkg> <i>/<K>" for split packages, "<weight> <pkg>" otherwise (pkg is ./-relative).
 # A split package's parts are not equal: the tests pinned to part i in scripts/ci-heavy-tests.txt weigh what they weigh

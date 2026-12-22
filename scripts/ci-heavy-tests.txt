@@ -111,11 +111,13 @@
 # pins and none of the above. The PR plan never reads them. The nightly log has no per-test times, so seconds are estimates:
 # the test's seconds in the PR run of the same commit (run 45157862977; parallel subtests count a quarter, four run at a
 # time) scaled by what its PR part took in nightly run 50470031660. Tests of 8 s or more are pinned, longest first onto the
-# least loaded part, counting what the name hash already puts there.
+# least loaded part, counting what the name hash already puts there. Unlike the pins above a race pin must name a test that
+# exists (scripts/ci-selftest.sh): drop or re-pin the line when the test goes. scripts/ci-weights-refresh.sh write keeps the block.
 # timeout = the go test -timeout of the part the test is pinned to, instead of 12m. Only for one test that top-level sharding
-# cannot split and that does not fit: TestFinishStream_MatchesFinish is 5 sequential subtests, 59 s without -race and about
-# 9.5 minutes with it. Its part took 613 s in run 50470031660 and 441 to 673 s over the 14 nights to 2026-12-21; 20m keeps
-# the slowest of them at 56 %. Every other dsp/safety test of 8 s or more is pinned to the other part.
+# cannot split and that does not fit: TestFinishStream_MatchesFinish is 6 sequential subtests (one per block size, the last
+# without the long signals), 59 s without -race and about 9.5 minutes with it. Its part took 613 s in run 50470031660 and
+# 441 to 673 s over the 14 nights to 2026-12-21; 20m keeps the slowest of them at 56 %. Every other dsp/safety test of 8 s
+# or more is pinned to the other part.
 race ./internal/acceptance TestAcceptance_M2b_SpectrogramBudget 182 6
 race ./internal/acceptance TestAcceptance_M2c_LossyPilot 130 4
 race ./internal/acceptance TestProperty_RecordInvariants_FullRig 100 1

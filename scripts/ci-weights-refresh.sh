@@ -11,6 +11,8 @@
 # Every package of 1 s or more is listed (so a contention spike over the 15 s check limit does not flake the gate).
 # A package heavier than a third of a shard's even share is split K ways (K <= 4); the top-level tests of a split package
 # taking >= 8 s are pinned to parts by longest-first packing (ci-heavy-tests.txt), the rest fall back to the name hash.
+# The "# BEGIN full-race lines" .. "# END full-race lines" block of each file is the nightly's plan (MM_FULL_RACE=1), measured
+# by hand from a nightly run and not from these timings: write carries it over unchanged.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -102,7 +104,9 @@ case "$cmd" in
           }
         }' "$tmp/tests" | sort -k1,1 -k3,3nr
     } >"$tmp/heavy"
+    keep_race() { [ ! -f "$1" ] || awk '/^# BEGIN full-race lines/ { f = 1 } f; /^# END full-race lines/ { f = 0 }' "$1" >>"$2"; }
+    keep_race "$W" "$tmp/weights"; keep_race "$H" "$tmp/heavy"
     cp "$tmp/weights" "$W"; cp "$tmp/heavy" "$H"
-    echo "ci-weights-refresh: wrote ${W#$root/} ($(grep -vc '^#' "$W") packages) and ${H#$root/} ($(grep -vc '^#' "$H") pinned tests)" ;;
+    echo "ci-weights-refresh: wrote ${W#$root/} ($(grep -Evc '^(#|race )' "$W") packages) and ${H#$root/} ($(grep -Evc '^(#|race )' "$H") pinned tests)" ;;
   *) echo "usage: $0 write|check|table <timings> ..." >&2; exit 2 ;;
 esac

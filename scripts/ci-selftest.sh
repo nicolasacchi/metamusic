@@ -56,12 +56,17 @@ chk "e2e has no hand-made project sets or phase dependencies" '! grep -q "MM_E2E
 chk "the coverage job merges every shard" 'grep -q "pattern: covdata-e2e-\*" "$wf/ci.yml" && grep -q "pattern: covdata-unit-\*" "$wf/ci.yml"'
 chk "each e2e shard writes its served ops and the coverage job checks the union over all shards" 'grep -q "MM_E2E_SERVED_OUT" "$wf/ci.yml" && grep -q "served-check.ts $en " "$wf/ci.yml" && grep -q "pattern: e2e-served-\*" "$wf/ci.yml"'
 chk "ci-go-test.sh runs the suites on tmpfs scratch (fsync-heavy)" 'grep -q "export TMPDIR=/dev/shm" "$root/scripts/ci-go-test.sh"'
+gcf() { grep -m1 -E -- "$2" "$1" | grep -oE -- "-gcflags=[^ )]+" | paste -sd" "; } # <file> <line regex>: the -gcflags of that line, in order
+chk "the -race=false gcflags are spelled the same in the Makefile (CHECK_GCFLAGS), ci-go-test.sh and verify.sh" \
+  'g=$(gcf "$root/Makefile" "^CHECK_GCFLAGS = "); [ -n "$g" ] && [ "$g" = "$(gcf "$root/scripts/ci-go-test.sh" "flags\+=\(-gcflags=")" ] && [ "$g" = "$(gcf "$root/scripts/verify.sh" "go test -race -gcflags=")" ]'
 chk "shard weights file exists" 'test -f "$root/scripts/ci-shard-weights.txt"'
 go list ./... | sed "s|^$(go list -m)|.|" | sort >"$tmp/allpkgs"
+pfile() { echo "$tmp/parts.$1.${2//[^A-Za-z0-9]/_}"; } # <MM_FULL_RACE> <pkg>: where plan_checks keeps the package's "<part> <test>" lines
 plan_checks() { # <label> <shards> <MM_FULL_RACE>: the plan's union is the whole module once, a split package's parts its every test once
   local label=$1 pn=$2 fr=$3 s pk k i
-  : >"$tmp/planned"
-  for s in $(seq 1 "$pn"); do MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" plan "$s" "$pn" >>"$tmp/planned"; done
+  : >"$tmp/shards.$fr" # "<shard> <unit>"
+  for s in $(seq 1 "$pn"); do MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" plan "$s" "$pn" | sed "s/^/$s /" >>"$tmp/shards.$fr"; done
+  cut -d" " -f2- "$tmp/shards.$fr" >"$tmp/planned"
   awk '{print $1}' "$tmp/planned" | sort -u >"$tmp/plannedpkgs"
   chk "$label: sharding covers every package" 'diff "$tmp/allpkgs" "$tmp/plannedpkgs"'
   chk "$label: no whole package or split part is planned twice" '[ -z "$(sort "$tmp/planned" | uniq -d)" ]'
@@ -70,7 +75,7 @@ plan_checks() { # <label> <shards> <MM_FULL_RACE>: the plan's union is the whole
   for pk in $(awk 'NF==2{print $1}' "$tmp/planned" | sort -u); do
     k=$(awk -v p="$pk" '$1==p{split($2,a,"/");print a[2];exit}' "$tmp/planned")
     go test -list ".*" "$pk" | grep -E "^(Test|Example|Fuzz)[^[:space:]]*$" | sort >"$tmp/alltests"
-    MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" parts "$pk" "$k" >"$tmp/parts"
+    MM_FULL_RACE=$fr "$root/scripts/ci-go-test.sh" parts "$pk" "$k" | tee "$(pfile "$fr" "$pk")" >"$tmp/parts"
     : >"$tmp/partsorted"
     for i in $(seq 0 $((k-1))); do awk -v i="$i" '$1 == i {print $2}' "$tmp/parts" >>"$tmp/partsorted"; done
     sort -o "$tmp/partsorted" "$tmp/partsorted"
@@ -91,13 +96,35 @@ plan_checks "full-race plan" "$nn" 1
 wts="$root/scripts/ci-shard-weights.txt"; hvy="$root/scripts/ci-heavy-tests.txt"
 "$root/scripts/ci-go-test.sh" units >"$tmp/units"
 MM_FULL_RACE=1 "$root/scripts/ci-go-test.sh" units >"$tmp/runits"
-chk "the weights and heavy-tests files carry their full-race blocks (ci-weights-refresh.sh write drops them)" 'for f in "$wts" "$hvy"; do grep -q "^# BEGIN full-race lines" "$f" && grep -q "^# END full-race lines" "$f" && grep -q "^race " "$f" || exit 1; done'
+chk "the weights and heavy-tests files carry their full-race blocks (ci-weights-refresh.sh write keeps them)" '( for f in "$wts" "$hvy"; do grep -q "^# BEGIN full-race lines" "$f" && grep -q "^# END full-race lines" "$f" && grep -q "^race " "$f" || exit 1; done )'
 chk "every race line sets the package's weight and split in the full-race plan and leaves the PR plan alone" \
   'awk "\$1 == \"race\" {print \$2, \$3, (\$4 ? \$4 : 1)}" "$wts" | while read -r pk w k; do
      pr=$(awk -v p="$pk" "\$1 == p {print \$2, (\$3 ? \$3 : 1)}" "$wts"); pr=${pr:-3 1}
      [ "$(awk -v p="$pk" "\$2 == p {s += \$1; c++} END {printf \"%.0f %d\", s, c}" "$tmp/runits")" = "$w $k" ] && [ "$(awk -v p="$pk" "\$2 == p {s += \$1; c++} END {printf \"%.0f %d\", s, c}" "$tmp/units")" = "$pr" ] || { echo "  $pk"; exit 1; }
    done'
-chk "the nightly gives the giants more parts than the PR plan (internal/jobs, internal/acceptance)" 'for pk in ./internal/jobs ./internal/acceptance; do [ "$(awk -v p="$pk" "\$2 == p" "$tmp/runits" | wc -l)" -gt "$(awk -v p="$pk" "\$2 == p" "$tmp/units" | wc -l)" ] || exit 1; done'
+chk "the nightly gives the giants more parts than the PR plan (internal/jobs, internal/acceptance)" '( for pk in ./internal/jobs ./internal/acceptance; do [ "$(awk -v p="$pk" "\$2 == p" "$tmp/runits" | wc -l)" -gt "$(awk -v p="$pk" "\$2 == p" "$tmp/units" | wc -l)" ] || exit 1; done )'
+# What units plans, parts and run must apply: they read the pins on their own (pins_of in scripts/ci-go-test.sh).
+rk() { awk -v p="$1" '$2 == p' "$tmp/runits" | wc -l; } # <pkg>: its parts in the full-race plan
+race_pins_applied() {
+  local pk t part k bad=0
+  while read -r pk t part; do
+    k=$(rk "$pk")
+    [ "$k" -gt 1 ] && grep -qx "$((part % k)) $t" "$(pfile 1 "$pk")" 2>/dev/null || { echo "  $pk $t is not in part $part % $k"; bad=1; }
+  done < <(awk '$1 == "race" {print $2, $3, $5}' "$hvy")
+  return $bad
+}
+chk "full-race plan: every race pin names a test of a split package, and parts puts it in part <part> % K" 'race_pins_applied'
+grep -v "^race " "$wts" >"$tmp/wts.pr"; grep -v "^race " "$hvy" >"$tmp/hvy.pr"
+pr_ignores_race() {
+  local pk f bad=0
+  MM_WEIGHTS_FILE="$tmp/wts.pr" MM_HEAVY_FILE="$tmp/hvy.pr" "$root/scripts/ci-go-test.sh" units | diff - "$tmp/units" || bad=1
+  for pk in $(awk '$1 == "race" {print $2}' "$hvy" | sort -u); do
+    f=$(pfile 0 "$pk"); [ -f "$f" ] || continue # not split in the PR plan: it has no parts there
+    MM_WEIGHTS_FILE="$tmp/wts.pr" MM_HEAVY_FILE="$tmp/hvy.pr" "$root/scripts/ci-go-test.sh" parts "$pk" "$(awk -v p="$pk" '$2 == p' "$tmp/units" | wc -l)" | diff - "$f" >/dev/null || { echo "  $pk"; bad=1; }
+  done
+  return $bad
+}
+chk "PR plan: units and the parts of every package with race pins are what they are without the race lines" 'pr_ignores_race'
 dt=$(grep -oE -- "-timeout [0-9]+m" "$root/scripts/ci-go-test.sh" | head -1 | grep -oE "[0-9]+")
 chk "no full-race unit is planned above two thirds of its timeout (${dt}m, or the one its pin gives)" \
   'awk -v hf="$hvy" -v dt="$dt" "
@@ -108,8 +135,27 @@ chk "no full-race unit is planned above two thirds of its timeout (${dt}m, or th
 jt=$(awk '/^  go-full-race:/{f=1;next} /^  [a-z]/{f=0} f && /timeout-minutes:/{print $2}' "$wf/nightly.yml")
 chk "a pin raises a timeout only as <N>m, for a part with no other pinned test, and the nightly job allows twice that" \
   'awk "\$1 == \"race\" && NF >= 6 {print \$2, \$3, \$5, \$6}" "$hvy" | while read -r pk t part to; do
-     [[ "$to" =~ ^[0-9]+m$ ]] && [ "$(awk -v p="$pk" -v q="$part" "\$1 == \"race\" && \$2 == p && \$5 == q" "$hvy" | wc -l)" = 1 ] && [ "$jt" -ge $((2 * ${to%m})) ] || { echo "  $pk $t"; exit 1; }
+     [[ "$to" =~ ^[0-9]+m$ ]] && [ "$(awk -v p="$pk" -v q="$part" -v k="$(rk "$pk")" "\$1 == \"race\" && \$2 == p && \$5 % k == q % k" "$hvy" | wc -l)" = 1 ] && [ "$jt" -ge $((2 * ${to%m})) ] || { echo "  $pk $t"; exit 1; }
    done'
+# The run itself, with a go that prints its test commands instead of running them (listing and go list are the real ones).
+mkdir -p "$tmp/drybin"
+printf '#!/usr/bin/env bash\nif [ "$1" = test ]; then for a in "$@"; do [ "$a" != -list ] || exec %q "$@"; done; echo "DRY go $*"; exit 0; fi\nexec %q "$@"\n' "$(command -v go)" "$(command -v go)" >"$tmp/drybin/go"
+chmod +x "$tmp/drybin/go"
+timeout_applied() {
+  local pk t part to k u s bad=0
+  while read -r pk t part to; do
+    k=$(rk "$pk"); u="$pk $((part % k))/$k"
+    s=$(awk -v u="$u" '{ s = $1; sub(/^[0-9]+ /, "") } $0 == u { print s }' "$tmp/shards.1")
+    [ -n "$s" ] || { echo "  $u is in no shard"; bad=1; continue; }
+    PATH="$tmp/drybin:$PATH" MM_FULL_RACE=1 MM_GO_TIMINGS= "$root/scripts/ci-go-test.sh" run "$s" "$nn" "$tmp/cov" >"$tmp/dry" 2>&1 || { echo "  dry run of shard $s failed"; bad=1; continue; }
+    # one command carries the pin's timeout, it is the pinned part and its -run names the test; every other keeps the default
+    [ "$(grep -c -- " -timeout $to " "$tmp/dry")" = 1 ] && grep -F -- " -timeout $to " "$tmp/dry" | grep -qF "[$u] DRY go test " \
+      && grep -F -- " -timeout $to " "$tmp/dry" | sed -E 's/.* -run \^\(([^)]*)\)\$ .*/\1/' | tr "|" "\n" | grep -cx "$t" >/dev/null \
+      && [ "$(grep -c "DRY go test " "$tmp/dry")" = $(($(grep -c -- " -timeout ${dt}m " "$tmp/dry") + 1)) ] || { echo "  $u $t $to (shard $s)"; bad=1; }
+  done < <(awk '$1 == "race" && NF >= 6 {print $2, $3, $5, $6}' "$hvy")
+  return $bad
+}
+chk "a full-race run gives a pin's timeout to the one command that runs its test, and ${dt}m to every other" 'timeout_applied'
 chk "root .dockerignore excludes worker/ and runpod*.env" 'grep -qx "worker/" "$root/.dockerignore" && grep -qx "\*\*/runpod\*.env" "$root/.dockerignore"'
 chk "deploy/worker-image.digest exists" 'test -f "$root/deploy/worker-image.digest"'
 chk "Makefile has worker, contract, canary targets" 'grep -Eq "^worker:" "$root/Makefile" && grep -Eq "^contract:" "$root/Makefile" && grep -Eq "^canary:" "$root/Makefile"'
@@ -123,7 +169,7 @@ chk "make canary only prints" 'r=$(awk "/^canary:/{f=1;next} /^[a-z.]/{f=0} f" "
 
 # L1-I1 (C101.3): the heaviest L1 packages are weighted for the CI shards, the weekly long property run exists,
 # the docs sections exist and every relative link in docs/*.md resolves.
-chk "heaviest L1 packages carry shard weights (scripts/ci-shard-weights.txt)" 'for p in provenance songs sounds; do grep -q "^./internal/$p " "$root/scripts/ci-shard-weights.txt" || exit 1; done'
+chk "heaviest L1 packages carry shard weights (scripts/ci-shard-weights.txt)" '( for p in provenance songs sounds; do grep -q "^./internal/$p " "$root/scripts/ci-shard-weights.txt" || exit 1; done )'
 chk "weekly.yml has provenance-property with MM_PROPERTY_SEQS=300" 'awk "/^  provenance-property:/{f=1;next} /^  [a-z]/{f=0} f" "$wf/weekly.yml" | grep -q "MM_PROPERTY_SEQS: \"300\"" && grep -q "TestProperty_.* ./internal/provenance" "$wf/weekly.yml"'
 chk "architecture.md has Library model" 'grep -q "^## Library model" "$root/docs/architecture.md"'
 for h in "Reconcile and verify" "Taxonomy edits" "After a restore"; do

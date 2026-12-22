@@ -34,6 +34,15 @@ chk "write lists the slow packages, splits the one above a third of a shard, ski
 chk "write pins the slow tests of a split package to distinct parts, longest first" 'awk "!/^#/ && \$2==\"TestBigA\"{a=\$4} !/^#/ && \$2==\"TestBigB\"{b=\$4} !/^#/ && \$2==\"TestBigD\"{d=\$4} END{exit !(a!=b && b!=d && a!=d)}" "$tmp/h2.txt"'
 chk "write does not pin a test under 8 s" '! grep -q TestTiny "$tmp/h2.txt"'
 chk "the written weights satisfy check" 'MM_WEIGHTS_FILE="$tmp/w2.txt" "$refresh" check "$tmp/t" >/dev/null 2>&1'
+# write on copies of the real files, twice: everything else is regenerated, the hand-kept full-race block of each file stays
+blk() { awk '/^# BEGIN full-race lines/ { f = 1 } f; /^# END full-race lines/ { f = 0 }' "$1"; }
+cp "$root/scripts/ci-shard-weights.txt" "$tmp/w3.txt"; cp "$root/scripts/ci-heavy-tests.txt" "$tmp/h3.txt"
+for i in 1 2; do MM_WEIGHTS_FILE="$tmp/w3.txt" MM_HEAVY_FILE="$tmp/h3.txt" "$refresh" write "$tmp/t" 6 >/dev/null; done
+chk "write regenerates the PR lines of both files and carries each full-race block over byte for byte, once" \
+  '( grep -q "^./internal/bigpkg 400 3$" "$tmp/w3.txt" && ! grep -q "^./internal/jobs " "$tmp/w3.txt" && grep -q "^./internal/bigpkg TestBigA " "$tmp/h3.txt" && ! grep -q "^./internal/jobs " "$tmp/h3.txt" || exit 1
+     for f in w3:ci-shard-weights h3:ci-heavy-tests; do
+       [ "$(blk "$root/scripts/${f#*:}.txt" | grep -c "^race ")" -gt 0 ] && blk "$root/scripts/${f#*:}.txt" | cmp -s - <(blk "$tmp/${f%:*}.txt") && [ "$(grep -c "^# BEGIN full-race lines" "$tmp/${f%:*}.txt")" = 1 ] && [ "$(tail -1 "$tmp/${f%:*}.txt")" = "# END full-race lines" ] || exit 1
+     done )'
 chk "refuses a directory without timings" '! "$refresh" check "$tmp" >/dev/null 2>&1 || mkdir -p "$tmp/empty" && ! "$refresh" check "$tmp/empty" >/dev/null 2>&1'
 
 # ---- tiers: perf / long / the rest never overlap and cover every name

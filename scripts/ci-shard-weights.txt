@@ -156,8 +156,8 @@
 # internal/acceptance (553, 460, 548, 603 s) ran into the timeout on 9 nights of 12. internal/store, internal/api and
 # cmd/metamusic are whole in the PR plan; they took up to 565, 464 and 486 s on a slow night, so the nightly halves them.
 # A package with race pins in scripts/ci-heavy-tests.txt takes those, any other keeps its pins (provenance, analysis).
-# Hand-kept: scripts/ci-weights-refresh.sh write regenerates this file without the block; put it back (scripts/ci-selftest.sh
-# fails without it). To re-measure, read the "ok <pkg> <seconds>s" lines of a green nightly (gh run view <id> --log).
+# Hand-kept: scripts/ci-weights-refresh.sh write regenerates the lines above from a PR run and carries this block over as it
+# is. To re-measure, read the "ok <pkg> <seconds>s" lines of a green nightly (gh run view <id> --log).
 race ./internal/acceptance 2164 10
 race ./internal/dsp/ops 1525 8
 race ./internal/jobs 1327 6
