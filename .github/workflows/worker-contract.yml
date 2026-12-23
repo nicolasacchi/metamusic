@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
       - name: install uv (pinned version)
-        run: pipx install "uv==0.11.7"
+        run: pipx install "uv==0.11.33"
       - name: cache uv (keyed on the lock file and the Dockerfile that pins the yue2 commit)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -79,7 +79,7 @@ jobs:
           fi
       - name: install uv (pinned version)
         if: steps.present.outputs.present == 'true'
-        run: pipx install "uv==0.11.7"
+        run: pipx install "uv==0.11.33"
       - name: cache uv and the downloaded wheels (keyed on the lock, the requirement list and ACESTEP_COMMIT)
         if: steps.present.outputs.present == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
