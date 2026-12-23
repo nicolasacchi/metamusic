@@ -2116,7 +2116,7 @@ rating/duelling, and the `Unassigned` row. Record outcomes and any taxonomy addi
 - **Board page cap.** One 90 000-byte cap for every caller (revision 2 dropped the earlier 256 KiB `detail=chips` exception: ≈ 65 k tokens through MCP); the SPA follows `next_cursor`, so the real library's Board takes a few requests; the `Unassigned` row is capped at 200 chips with its own cursor (C97).
 - **Derived-table deletes** (caches) widen the `TestNoDeleteSQL` allowlist by five names; the write-owner test confines them to their packages.
 - **Mid-flight migration size.** The 0008 queue seed writes one row per track/draft; on a library with 10⁵ rows the first `Settle` takes minutes (batches of 100 keys); the startup
-  budget is 60 s for the real library (≈ 500 keys) — larger libraries should run `library reconcile` before the first serve (documented in the runbook).
+  budget is 60 s for a library of about 500 keys — larger libraries should run `library reconcile` before the first serve (documented in the runbook).
 - **Scope valve.** If time is short, cut in this order (D-L1-39): the weekly 300-sequence CI job, the Sessions rename/hide panel (the ops stay), `include_hidden` on the Songs/Sessions/Muses lists, the `engine` facet. The tempo lane is separable by design.
 - **Draft `reference` becomes agent-visible (D-L1-36).** This reverses the M1/M2a humans-only rule and needs the P.5 box; the alternative (hiding backfilled Muse text from agents) contradicts D-L1-6. `TestDraftReference_AgentView` pins whichever is chosen.
 - **Two processes, one writer.** The lease (D-L1-35) makes a CLI run next to a live server safe by making it enqueue-only; a crashed settler blocks others for at most `SettleLeaseTTL` (30 s).
