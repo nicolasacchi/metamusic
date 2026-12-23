@@ -587,11 +587,18 @@ func (e *propEnv) createBatch() {
 	}
 }
 
-// propStopSlackS is the kill_slack_s a serverless batch freezes at the rig's MM_KILL_SLACK_S.
-var propStopSlackS = spend.StopSlackS(15)
+// stopSlackS is the kill_slack_s of the timeline's batches: what a serverless batch freezes now, and on every other seed the bare kill
+// slack of a batch from before the hang reserve. The fake provider never lets a take run past its kill slack, so the hang reserve is
+// pure slack in the reality check; without the tight half a missing overhead reserve would go unseen.
+func (e *propEnv) stopSlackS() int {
+	if e.seed%2 == 0 {
+		return 15
+	}
+	return spend.StopSlackS(15)
+}
 
 func (e *propEnv) tryCreate(n int, principal string, timeoutS int) bool {
-	take := money.ForSeconds(int64(timeoutS+propStopSlackS), propPrice)
+	take := money.ForSeconds(int64(timeoutS+e.stopSlackS()), propPrice)
 	overhead := money.ForSeconds(200, propPrice)
 	maxMicro := money.MicroUSD(n) * (take + overhead)
 	retry := money.MicroUSD(min(n, 2)) * (take + overhead)
@@ -623,7 +630,7 @@ func (e *propEnv) tryCreate(n int, principal string, timeoutS int) bool {
 	if e.rp != nil {
 		marker = "" // the serverless backend has no style markers: the provider's misbehaviour is scripted on the server
 	}
-	e.r.seedBatch(batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, killSlackS: propStopSlackS, ceiling: int64(ceiling), recipe: e.recipeFor(marker), workersMax: 2, backend: e.bname})
+	e.r.seedBatch(batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, killSlackS: e.stopSlackS(), ceiling: int64(ceiling), recipe: e.recipeFor(marker), workersMax: 2, backend: e.bname})
 	e.created++
 	return true
 }

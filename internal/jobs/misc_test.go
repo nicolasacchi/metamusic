@@ -192,9 +192,9 @@ func TestRunner_FrozenWorkerFitsTheReserve(t *testing.T) {
 		stop      time.Duration // from the first cancel call to the provider's stop
 	}{
 		{name: "handled at once", firstLook: pollQueued, stop: 2 * time.Second},
-		{name: "the first cancel call fails and is re-issued after 30 s", firstLook: pollQueued, stop: 32 * time.Second},
+		{name: "the first cancel call fails and is re-issued", firstLook: pollQueued, stop: cancelReissue + 2*time.Second},
 		{name: "a status call blocks at the deadline", firstLook: pollQueued, blocked: 40 * time.Second, stop: 2 * time.Second},
-		{name: "the runner sees an announced take a minute late", announce: true, firstLook: time.Minute, stop: 32 * time.Second},
+		{name: "the runner sees an announced take a minute late", announce: true, firstLook: time.Minute, stop: cancelReissue + 2*time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

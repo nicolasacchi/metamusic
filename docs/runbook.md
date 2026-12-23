@@ -156,9 +156,9 @@ an agent cannot arm or reset.
 A worker that freezes in the middle of a take does not trip by itself: the runner gives up on it 60 s after the take's timeout and
 its kill slack, the take fails `DEADLINE`, and its reserve covers the wait. `provisional_exceeds_reserved` after such a take means it
 ran even longer, for example because the app was away over the deadline: before resetting, read by how much in the take's `excess` row
-(`list_ledger` with the batch id) and when the cancel was sent (`metamusic runpod status --job ID`). A batch created before 2026-12-23
-has no reserve for the wait and still trips; cancel and re-estimate one that is still queued or waiting for approval. Takes that were
-never submitted stay queued through a trip and continue after the reset, up to 24 h.
+(`list_ledger` with the batch id) and when the cancel was sent (`metamusic runpod status --job ID`). A batch created before the release
+with this rule was deployed has no reserve for the wait (its `kill_slack_s` is 15) and still trips; cancel and re-estimate one that is
+still queued or waiting for approval. Takes that were never submitted stay queued through a trip and continue after the reset, up to 24 h.
 
 ### Deploying
 
