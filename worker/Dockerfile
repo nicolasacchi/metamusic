@@ -13,11 +13,11 @@
 # it at import time) and the yue2 environment is untouched. The three models (Demucs htdemucs, Whisper large-v3 as a CTranslate2
 # conversion, torchcrepe full) are baked at pinned revisions and sha256 sums from worker/ears/models.lock.json; nothing is fetched at run time.
 
-FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS build
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=ghcr.io/astral-sh/uv:0.11.7@sha256:240fb85ab0f263ef12f492d8476aa3a2e4e1e333f7d67fbdd923d00a506a516a /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.33@sha256:77280f2f771df71f90786c314fe1bbc1e023feac652969bbf139c280babf2eb7 /uv /bin/uv
 # The pinned yue2 commit (not older than the Apache-2.0 relicensing); validated before anything is fetched.
 ARG YUE2_COMMIT
 RUN test -n "${YUE2_COMMIT}" && printf '%s' "${YUE2_COMMIT}" | grep -Eq '^[0-9a-f]{40}$' \
@@ -38,17 +38,17 @@ RUN uv pip install --no-deps /src/worker \
  && uv pip install --python /opt/venv/bin/python --target /opt/ears-site --no-deps /src/worker/ears \
  && uv pip freeze > /opt/venv/freeze.txt
 
-FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS vae
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS vae
 ARG VAE_REVISION=152733a19ad43aa67e367f9b5503ef8075bb5126
 COPY tools/fetch_vae.py /opt/fetch_vae.py
 RUN python /opt/fetch_vae.py m-a-p/YuE2-Vae "${VAE_REVISION}" /opt/mm/hf-cache/hub
 
-FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS ears-models
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS ears-models
 COPY tools/fetch_ears_models.py /opt/fetch_ears_models.py
 COPY ears/models.lock.json /opt/mm/ears-models.lock.json
 RUN python /opt/fetch_ears_models.py /opt/mm/ears-models.lock.json /opt/mm/ears-models
 
-FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 COPY --from=vae /opt/mm/hf-cache /opt/mm/hf-cache
 COPY --from=ears-models /opt/mm/ears-models /opt/mm/ears-models
 COPY --from=ears-models /opt/mm/ears-models.lock.json /opt/mm/ears-models.lock.json
