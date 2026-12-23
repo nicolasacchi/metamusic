@@ -10,11 +10,11 @@
 # wheel are cp311-only (E2-P0a); the dependency set is the inference-only subset of ACE-Step's pyproject (no gradio,
 # lightning, tensorboard, peft, modelscope, torchcodec, torchao).
 
-FROM python:3.11-slim@sha256:65bd3d9f1d7fa268dd1909973ba7eb4bdf41f6dcf2cfbe76ba9528b170f3fd79 AS build
+FROM python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=ghcr.io/astral-sh/uv:0.11.7@sha256:240fb85ab0f263ef12f492d8476aa3a2e4e1e333f7d67fbdd923d00a506a516a /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.33@sha256:77280f2f771df71f90786c314fe1bbc1e023feac652969bbf139c280babf2eb7 /uv /bin/uv
 # The pinned ACE-Step release commit (code MIT); validated before anything is fetched, and verified after.
 ARG ACESTEP_COMMIT
 RUN test -n "${ACESTEP_COMMIT}" && printf '%s' "${ACESTEP_COMMIT}" | grep -Eq '^[0-9a-f]{40}$' \
@@ -64,7 +64,7 @@ RUN uv pip install --no-deps /src/worker \
  && python /src/worker/tools/gen_notices.py /src/worker/third_party_allow.txt /src/worker/NOTICE.acestep \
       /src/worker/licenses /opt/mm/THIRD_PARTY_NOTICES
 
-FROM python:3.11-slim@sha256:65bd3d9f1d7fa268dd1909973ba7eb4bdf41f6dcf2cfbe76ba9528b170f3fd79 AS base
+FROM python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS base
 ARG BASE_REVISION=e432212fec32b8965a14ffa57ae653438d6abd14
 COPY tools/fetch_vae.py /opt/fetch_vae.py
 RUN python - "${BASE_REVISION}" <<'PY'
@@ -92,7 +92,7 @@ for e in entries:
 (root / "refs" / "main").write_text(rev)
 PY
 
-FROM python:3.11-slim@sha256:65bd3d9f1d7fa268dd1909973ba7eb4bdf41f6dcf2cfbe76ba9528b170f3fd79
+FROM python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
 COPY --from=base /opt/mm/hf-cache /opt/mm/hf-cache
 COPY --from=build /opt/mm/THIRD_PARTY_NOTICES /opt/mm/THIRD_PARTY_NOTICES
 COPY --from=build /opt/venv /opt/venv

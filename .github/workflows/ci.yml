@@ -140,7 +140,7 @@ jobs:
           persist-credentials: false
       - name: install uv (pinned version; the runner image ships python and pipx)
         working-directory: .
-        run: pipx install "uv==0.11.7"
+        run: pipx install "uv==0.11.33"
       - name: cache uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
