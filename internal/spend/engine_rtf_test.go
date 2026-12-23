@@ -163,7 +163,7 @@ func TestGlobalWorkerBound_Table(t *testing.T) {
 	y := BackendBound{Backend: "runpod-serverless", WorkersMax: 2, PricePPH: 690000, MaxRuntimeS: 900, ColdStartS: 240, KillSlackS: 15}
 	a := BackendBound{Backend: "runpod-serverless-acestep", WorkersMax: 2, PricePPH: 1000000, MaxRuntimeS: 900, ColdStartS: 300, KillSlackS: 15}
 	x := func(b BackendBound) money.MicroUSD {
-		return money.MicroUSD(b.WorkersMax) * money.ForSeconds(int64(b.MaxRuntimeS+b.ColdStartS+b.KillSlackS), b.PricePPH)
+		return money.MicroUSD(b.WorkersMax) * money.ForSeconds(int64(b.MaxRuntimeS+b.ColdStartS+StopSlackS(b.KillSlackS)), b.PricePPH)
 	}
 	off := func(b BackendBound) BackendBound { b.WorkersMax = 0; return b }
 	one := func(b BackendBound) BackendBound { b.WorkersMax = 1; return b }
@@ -187,8 +187,8 @@ func TestGlobalWorkerBound_Table(t *testing.T) {
 			t.Errorf("%s: %+v, want G %d X %d %v", c.name, got, c.g, c.x, c.bs)
 		}
 	}
-	// pinned absolute numbers for the two-at-max row: 2 x ForSeconds(1155, 690000) + 2 x ForSeconds(1215, 1000000)
-	if got := ComputeGlobalBound([]BackendBound{y, a}); got.XMicro != 2*221375+2*337500 {
+	// pinned absolute numbers for the two-at-max row: 2 x ForSeconds(1155+120, 690000) + 2 x ForSeconds(1215+120, 1000000)
+	if got := ComputeGlobalBound([]BackendBound{y, a}); got.XMicro != 2*244375+2*370834 {
 		t.Errorf("X = %d", got.XMicro)
 	}
 }

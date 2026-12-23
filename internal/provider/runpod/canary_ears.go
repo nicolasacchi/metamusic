@@ -289,7 +289,7 @@ func EarsWorstCase(p EarsBudgetParams) []EarsBudgetCase {
 	p.ColdStartS, p.IdleS, p.KillSlackS = orInt(p.ColdStartS, 180), orInt(p.IdleS, provisionIdleS), orInt(p.KillSlackS, 15)
 	p.MaxRuntimeS, p.WorkersMax, p.RenderS = orInt(p.MaxRuntimeS, 900), orInt(p.WorkersMax, 2), orInt(p.RenderS, 180)
 	qp := spend.QuoteParams{PricePPH: p.PricePPH, RTFMilli: spend.DefaultRTFMilli, ColdStartS: p.ColdStartS, IdleS: p.IdleS,
-		WorkersMax: p.WorkersMax, MaxRuntimeS: p.MaxRuntimeS, KillSlackS: p.KillSlackS}
+		WorkersMax: p.WorkersMax, MaxRuntimeS: p.MaxRuntimeS, KillSlackS: spend.StopSlackS(p.KillSlackS)}
 	const earsLoadS, earsRTFMilli, earsTrRTFMilli, analyzeFetchS = 40, 150, 40, 20
 	ceiling := func(t spend.TakeIn) money.MicroUSD { return spend.QuoteTakes(qp, []spend.TakeIn{t}).CeilingMicro }
 	render := spend.TakeIn{AudioS: p.RenderS, EarsS: spend.EarsExpectedS(p.RenderS, earsLoadS, earsRTFMilli, earsTrRTFMilli, true)}

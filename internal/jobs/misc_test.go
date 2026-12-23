@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nicolasacchi/metamusic/internal/audit"
 	"github.com/nicolasacchi/metamusic/internal/money"
 	"github.com/nicolasacchi/metamusic/internal/provider"
+	"github.com/nicolasacchi/metamusic/internal/spend"
 	"github.com/nicolasacchi/metamusic/internal/store"
 )
 
@@ -175,6 +177,73 @@ func TestRunner_ExcessTripsAndCustomTrip(t *testing.T) {
 	defer tripped.Unlock()
 	if !slices.Contains(tripped.reasons, "fake:provisional_exceeds_reserved") {
 		t.Errorf("trips %v", tripped.reasons)
+	}
+}
+
+// A worker that freezes is not stopped by RunPod at the take's timeout: it runs until the runner's deadline and the cancel. That costs
+// money, but it fits the reserve a batch freezes (spend.StopSlackS), so it fails the one take and does not trip the backend.
+func TestRunner_FrozenWorkerFitsTheReserve(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		announce  bool          // the worker announced its start
+		firstLook time.Duration // the provider starts the take this long before the runner sees it
+		blocked   time.Duration // a status call holds the runner this long when the deadline passes
+		stop      time.Duration // from the first cancel call to the provider's stop
+	}{
+		{name: "handled at once", firstLook: pollQueued, stop: 2 * time.Second},
+		{name: "the first cancel call fails and is re-issued after 30 s", firstLook: pollQueued, stop: 32 * time.Second},
+		{name: "a status call blocks at the deadline", firstLook: pollQueued, blocked: 40 * time.Second, stop: 2 * time.Second},
+		{name: "the runner sees an announced take a minute late", announce: true, firstLook: time.Minute, stop: 32 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var trips atomic.Int64
+			r := newRig(t, withOpts(func(o *RunnerOptions) {
+				o.Trip = func(context.Context, *sql.Tx, store.LeaseFence, string, string, map[string]any) error {
+					trips.Add(1)
+					return nil
+				}
+			}))
+			b := r.seedBatch(batchSpec{killSlackS: spend.StopSlackS(r.run.o.KillSlackS)})
+			job := b.Jobs[0]
+			spec := r.submitOne(job)
+			ref := r.refOf(job, 1)
+			ran := r.clk.Now() // the provider starts it at once and bills from here
+			r.setStatus(ref, running())
+			if tc.announce {
+				if code := r.start(spec, ref); code != 200 {
+					t.Fatalf("start %d", code)
+				}
+			}
+			r.advance(tc.firstLook)
+			r.step()
+			r.wantState(job, StateGenerating)
+			j := r.job(job)
+			r.advance(j.StateDeadline.Sub(r.clk.Now()) - time.Second)
+			r.step()
+			r.wantState(job, StateGenerating) // not a second early
+			r.advance(2*time.Second + tc.blocked)
+			r.step()
+			r.wantState(job, StateFailing)
+			if r.cancelCount(ref) == 0 {
+				t.Fatal("no cancel was sent")
+			}
+			r.advance(tc.stop)
+			r.setStatus(ref, provider.RemoteStatus{State: provider.Cancelled, Raw: "CANCELLED", ExecutionMS: ms(r.clk.Now().Sub(ran).Milliseconds())})
+			r.step()
+			r.wantState(job, StateFailed)
+			r.wantCode(job, CodeDeadline)
+			if x := r.ledger(b.Batch, "settle", "excess"); x != 0 {
+				t.Errorf("excess %d: the reserve does not cover the wait for a frozen worker", x)
+			}
+			if got, pot := r.ledger(b.Batch, "settle", "execution"), r.ledger(b.Batch, "reserve", "take"); got <= int64(money.ForSeconds(int64(j.TimeoutS), testPrice)) || got > pot {
+				t.Errorf("settled %d, want more than the timeout and at most the reserve %d", got, pot)
+			}
+			if n := trips.Load(); n != 0 {
+				t.Errorf("%d trips for one frozen worker", n)
+			}
+		})
 	}
 }
 

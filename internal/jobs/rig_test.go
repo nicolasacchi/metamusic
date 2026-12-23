@@ -394,6 +394,7 @@ type batchSpec struct {
 	state      string // active (default) | awaiting_confirmation | rejected | expired
 	workersMax int
 	timeoutS   int
+	killSlackS int // batches.kill_slack_s and the take reserve, default 15
 	ceiling    int64
 	backend    string // default fake
 	source     string // jobs.source_track_id
@@ -431,6 +432,9 @@ func (r *rig) seedBatch(sp batchSpec) seeded {
 	}
 	if sp.timeoutS == 0 {
 		sp.timeoutS = 186
+	}
+	if sp.killSlackS == 0 {
+		sp.killSlackS = 15
 	}
 	if sp.ceiling == 0 {
 		sp.ceiling = 10_000_000
@@ -482,8 +486,8 @@ func (r *rig) seedBatch(sp batchSpec) seeded {
 	}
 	r.exec(`INSERT INTO batches(id,estimate_id,principal_id,principal_kind,principal_name,via,engine,backend,n_takes,rationale,
 		expected_micro_usd,max_micro_usd,retry_allowance_micro_usd,ceiling_micro_usd,price_pph_micro_usd,attempt_overhead_s,kill_slack_s,
-		workers_max,idle_s,state,created_at) VALUES(?,?,?,?,?,'api',?,?,?,?,10,?,0,?,690000,200,15,?,20,?,?)`,
-		s.Batch, est, sp.principal, kind, "n", sp.engine, sp.backend, sp.jobs, rationale, sp.ceiling, sp.ceiling, sp.workersMax, state, ts)
+		workers_max,idle_s,state,created_at) VALUES(?,?,?,?,?,'api',?,?,?,?,10,?,0,?,690000,200,?,?,20,?,?)`,
+		s.Batch, est, sp.principal, kind, "n", sp.engine, sp.backend, sp.jobs, rationale, sp.ceiling, sp.ceiling, sp.killSlackS, sp.workersMax, state, ts)
 	if state == "awaiting_confirmation" {
 		r.exec(`INSERT INTO approvals(batch_id,state,reasons,created_at,expires_at) VALUES(?,'pending','["takes_over_limit"]',?,?)`, s.Batch, ts, exp)
 	} else {
@@ -493,7 +497,7 @@ func (r *rig) seedBatch(sp batchSpec) seeded {
 	if state == "awaiting_confirmation" {
 		jobState, queuedAt = "awaiting_confirmation", nil
 	}
-	take := money.ForSeconds(int64(sp.timeoutS+15), testPrice)
+	take := money.ForSeconds(int64(sp.timeoutS+sp.killSlackS), testPrice)
 	for i := range sp.jobs {
 		id := fmt.Sprintf("job-%d-%d", r.nBat, i)
 		var src any

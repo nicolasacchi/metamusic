@@ -114,7 +114,7 @@ func TestEstimate_TierBDefaultOnForRenders(t *testing.T) {
 	if got := r.val(`SELECT timeout_s FROM jobs WHERE batch_id = ?`, c.BatchID); got != int64(tp.TimeoutS) {
 		t.Errorf("jobs.timeout_s = %d, want %d", got, tp.TimeoutS)
 	}
-	wantReserve := money.ForSeconds(int64(tp.TimeoutS+15), 690_000)
+	wantReserve := money.ForSeconds(int64(tp.TimeoutS+15+120), 690_000) // kill slack and hang reserve
 	if got := r.val(`SELECT reserved_micro_usd FROM jobs WHERE batch_id = ?`, c.BatchID); got != int64(wantReserve) {
 		t.Errorf("jobs.reserved_micro_usd = %d, want the timeout's worth %d", got, wantReserve)
 	}
@@ -367,7 +367,7 @@ func TestCreate_TierBSpecFrozen(t *testing.T) {
 		if got.Ears == nil || to != tp.TimeoutS {
 			t.Errorf("take %d: ears %+v timeout %d, estimate %d", idx, got.Ears, to, tp.TimeoutS)
 		}
-		if want := int64(money.ForSeconds(int64(tp.TimeoutS+15), 690_000)); resv != want {
+		if want := int64(money.ForSeconds(int64(tp.TimeoutS+15+120), 690_000)); resv != want {
 			t.Errorf("take %d: reserved %d, want %d", idx, resv, want)
 		}
 		n++

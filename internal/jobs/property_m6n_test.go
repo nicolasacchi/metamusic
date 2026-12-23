@@ -433,7 +433,8 @@ func TestMandate_NeverRaisesCaps(t *testing.T) {
 		t.Parallel()
 		e := newMandateEnv(t)
 		m, c := e.grantWith(50, 4, nil)
-		if _, err := e.st.W.Exec(`UPDATE spend_caps SET monthly_micro_usd = ?, updated_by = 'system:test', updated_at = ? WHERE id = 1`, int64(c)+int64(c)/2, store.FormatTime(lt.FixedNow)); err != nil {
+		// room for the month's fixture spend and one batch, not for two
+		if _, err := e.st.W.Exec(`UPDATE spend_caps SET monthly_micro_usd = ?, updated_by = 'system:test', updated_at = ? WHERE id = 1`, int64(c)+int64(c)/4, store.FormatTime(lt.FixedNow)); err != nil {
 			t.Fatal(err)
 		}
 		before := capsRow(e)

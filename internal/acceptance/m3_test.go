@@ -196,7 +196,9 @@ func TestAcceptance_M3_V2Batch(t *testing.T) {
 
 	t.Run("agent", func(t *testing.T) {
 		t.Parallel()
-		r := genRig(t, tpl, servertest.Options{})
+		caps := spend.DefaultCaps
+		caps.AgentDailyMicro = 2_000_000 // the batch is over the agent's approval limits, not over its day
+		r := genRig(t, tpl, servertest.Options{Caps: &caps})
 		agent, _ := r.Agent(t, auth.ScopeRead, auth.ScopeGenerate)
 		ids := draftIDs(t, r)
 		e := est(agent, ids)

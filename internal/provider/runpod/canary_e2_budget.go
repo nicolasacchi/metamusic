@@ -149,7 +149,7 @@ func CanaryWorstCase(partName string, p BudgetParams) (BudgetReport, error) {
 				maxRT = sg.maxRuntimeS
 			}
 			q := spend.QuoteTakes(spend.QuoteParams{PricePPH: p.PricePPH, RTFMilli: rtf, ColdStartS: p.ColdStartS, IdleS: p.IdleS, WorkersMax: 1,
-				MaxRuntimeS: maxRT, KillSlackS: p.KillSlackS}, []spend.TakeIn{{AudioS: sg.audioS, RTFMilli: rtf, LoadS: load + sg.extraLoadS}})
+				MaxRuntimeS: maxRT, KillSlackS: spend.StopSlackS(p.KillSlackS)}, []spend.TakeIn{{AudioS: sg.audioS, RTFMilli: rtf, LoadS: load + sg.extraLoadS}})
 			t := q.Takes[0]
 			bc.Takes = append(bc.Takes, BudgetTake{Case: string(d.name), Stage: sg.label, AudioS: sg.audioS, Class: sg.class,
 				TimeoutS: t.TimeoutS, TakeMicro: t.TakeMicro, MaxMicro: t.MaxMicro, CeilingMicro: q.CeilingMicro})
@@ -173,8 +173,8 @@ func (r BudgetReport) Format() string {
 	if r.Params.PricePPH == IllustrativePricePPH {
 		price = "the ILLUSTRATIVE price, not a quote"
 	}
-	fmt.Fprintf(&b, "acestep15 canary, part %s: worst case at %s %d micro-USD/h (cold start %d s, idle %d s, kill slack %d s, max runtime %d s)\n",
-		r.Part, price, r.Params.PricePPH, r.Params.ColdStartS, r.Params.IdleS, r.Params.KillSlackS, r.Params.MaxRuntimeS)
+	fmt.Fprintf(&b, "acestep15 canary, part %s: worst case at %s %d micro-USD/h (cold start %d s, idle %d s, stop slack %d s, max runtime %d s)\n",
+		r.Part, price, r.Params.PricePPH, r.Params.ColdStartS, r.Params.IdleS, spend.StopSlackS(r.Params.KillSlackS), r.Params.MaxRuntimeS)
 	fmt.Fprintf(&b, "placeholder RTFs (unsourced seeds), pools %s; no first-pull term (not billed)\n", strings.Join(r.Params.Pools, ","))
 	for _, c := range r.Cases {
 		fmt.Fprintf(&b, "case %-10s max %8d micro-USD (%s), --max-usd at least %s\n", c.Case, c.MaxMicro, money.MicroUSD(c.MaxMicro).USD(), money.MicroUSD(c.CeilingMicro).USD())

@@ -72,7 +72,7 @@ func TestCreate_HappyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	if state != "active" || via != "human_create" || backend != "fake" || estimate != e.ID || maxM != int64(e.Cost.Max) || ceiling != int64(e.Cost.Ceiling) ||
-		ceiling != maxM+retry || price != 690_000 || overheadS != 200 || slack != 15 || workers != 2 || idle != 20 {
+		ceiling != maxM+retry || price != 690_000 || overheadS != 200 || slack != 15+120 || workers != 2 || idle != 20 {
 		t.Errorf("batch row = %s %s %s %s max %d retry %d ceiling %d price %d overhead_s %d slack %d workers %d idle %d", state, via, backend, estimate, maxM, retry, ceiling, price, overheadS, slack, workers, idle)
 	}
 	// approval

@@ -20,8 +20,23 @@ type QuoteParams struct {
 	IdleS       int            // endpoint workers.idleTimeout
 	WorkersMax  int            // endpoint workers.max
 	MaxRuntimeS int            // MM_JOB_MAX_RUNTIME in seconds
-	KillSlackS  int            // MM_KILL_SLACK_S
+	KillSlackS  int            // seconds a take may run past its timeout: StopSlackS(MM_KILL_SLACK_S) on serverless, MM_KILL_SLACK_S on a pod
 }
+
+// RunPod does not stop every take at its timeout: a frozen worker runs until the runner gives up on it (DEADLINE, C75.4) and the cancel
+// lands. The runner waits DeadlineGraceS past timeout_s + MM_KILL_SLACK_S. CancelMarginS is what may follow: a status call that is still
+// blocking the runner, a first cancel call that fails (it is re-issued after 30 s) and the provider's stop. A take reserves both, so a hang
+// the runner handles costs money but no more than its reserve, and an `excess` row (which trips the backend) keeps meaning that the spend
+// is not understood.
+const (
+	DeadlineGraceS = 60
+	CancelMarginS  = 60
+	HangReserveS   = DeadlineGraceS + CancelMarginS
+)
+
+// StopSlackS is how long past its timeout a serverless take can run before it is certainly stopped. A batch freezes it as kill_slack_s, which
+// the take reserve, the top-ups, a time-bound settlement and the worker meter all read.
+func StopSlackS(killSlackS int) int { return killSlackS + HangReserveS }
 
 // TakeCost is the quote of one take.
 type TakeCost struct {

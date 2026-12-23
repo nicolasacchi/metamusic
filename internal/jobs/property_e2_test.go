@@ -41,7 +41,7 @@ func (e *twoEnv) openAttempts(backend string) (n int, exposure money.MicroUSD) {
 		var timeout int
 		_ = rows.Scan(&timeout)
 		n++
-		exposure += money.ForSeconds(int64(timeout+cold+15), propPrice)
+		exposure += money.ForSeconds(int64(timeout+cold+propStopSlackS), propPrice)
 	}
 	return n, exposure
 }
@@ -128,7 +128,7 @@ func (e *twoEnv) createBatch2() {
 }
 
 func (e *twoEnv) tryCreate2(n int, principal string, timeoutS int, ace bool) bool {
-	take := money.ForSeconds(int64(timeoutS+15), propPrice)
+	take := money.ForSeconds(int64(timeoutS+propStopSlackS), propPrice)
 	overhead := money.ForSeconds(200, propPrice)
 	maxMicro := money.MicroUSD(n) * (take + overhead)
 	ceiling := maxMicro + money.MicroUSD(min(n, 2))*(take+overhead)
@@ -154,7 +154,7 @@ func (e *twoEnv) tryCreate2(n int, principal string, timeoutS int, ace bool) boo
 		return false
 	}
 	marker := e.pickMarker(timeoutS)
-	sp := batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, ceiling: int64(ceiling), workersMax: e2WorkersMax}
+	sp := batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, killSlackS: propStopSlackS, ceiling: int64(ceiling), workersMax: e2WorkersMax}
 	if ace {
 		sp.backend, sp.engine, sp.recipe = aceBackendName, provider.EngineACEStep, e.aceRecipe(marker)
 	} else {

@@ -8,6 +8,7 @@ import (
 	"github.com/nicolasacchi/metamusic/internal/auth"
 	lt "github.com/nicolasacchi/metamusic/internal/library/librarytest"
 	"github.com/nicolasacchi/metamusic/internal/servertest"
+	"github.com/nicolasacchi/metamusic/internal/spend"
 )
 
 func genRig(t *testing.T) *servertest.Rig {
@@ -20,7 +21,9 @@ func arr(v any) []any        { x, _ := v.([]any); return x }
 
 func TestGenerationOps_EstimateCreateApproveRoundTrip(t *testing.T) {
 	t.Parallel()
-	r := genRig(t)
+	caps := spend.DefaultCaps
+	caps.AgentDailyMicro = 2_000_000 // six takes: over the agent's takes limit, inside its day
+	r := servertest.New(t, servertest.Options{Fixture: true, M2c: true, M3: true, Backend: "fake", Caps: &caps})
 	agent, _ := r.Agent(t, auth.ScopeRead, auth.ScopeGenerate)
 	human := r.Human(t)
 

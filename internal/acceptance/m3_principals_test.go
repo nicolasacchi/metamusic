@@ -12,6 +12,7 @@ import (
 	"github.com/nicolasacchi/metamusic/internal/auth"
 	lt "github.com/nicolasacchi/metamusic/internal/library/librarytest"
 	"github.com/nicolasacchi/metamusic/internal/servertest"
+	"github.com/nicolasacchi/metamusic/internal/spend"
 )
 
 // m3Rig is the light rig of the principal tests: the fixture library with the M3 rows and the fake backend,
@@ -258,7 +259,9 @@ func TestSpend_ConcurrentCreatesNeverExceedCap(t *testing.T) {
 // awaiting, and approve or reject answer 409 BATCH_NOT_PENDING (production bug of 2026-10-16).
 func TestAcceptance_CancelAwaitingBatchWithdrawsApproval(t *testing.T) {
 	t.Parallel()
-	r := m3Rig(t)
+	caps := spend.DefaultCaps
+	caps.AgentDailyMicro = 2_000_000 // six takes: over the takes limit, inside the day
+	r := servertest.New(t, servertest.Options{Fixture: true, M2c: true, M3: true, Backend: "fake", Caps: &caps})
 	agent, _ := r.Agent(t, auth.ScopeRead, auth.ScopeWrite, auth.ScopeGenerate)
 	e := obj(agent.OK(t, "POST", "/api/generations/estimate", map[string]any{"items": []any{map[string]any{"mode": "new_seed", "parent_track_id": lt.TrackLuna, "n_seeds": 6}}}))
 	resp := agent.Do(t, "POST", "/api/generations", map[string]any{"confirmation_token": e["confirmation_token"]}, "Idempotency-Key", "cancel-awaiting")

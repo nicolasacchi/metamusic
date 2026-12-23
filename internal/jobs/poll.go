@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nicolasacchi/metamusic/internal/provider"
+	"github.com/nicolasacchi/metamusic/internal/spend"
 	"github.com/nicolasacchi/metamusic/internal/store"
 )
 
@@ -18,7 +19,7 @@ const (
 	pollQueued   = 5 * time.Second
 	pollRunning  = 10 * time.Second
 	pollDying    = 2 * time.Second
-	generatingSl = 2 * time.Minute // C75.4: generating deadline = timeout_s + KillSlackS + 2 min since started_at
+	generatingSl = spend.DeadlineGraceS * time.Second // C75.4: generating deadline = timeout_s + KillSlackS + 60 s since the start, inside the take reserve
 )
 
 func (r *Runner) pollInterval(state string, a attRec) time.Duration {
@@ -299,7 +300,11 @@ func (r *Runner) onPending(ctx context.Context, tx *sql.Tx, f store.LeaseFence, 
 
 func (r *Runner) startGenerating(ctx context.Context, tx *sql.Tx, f store.LeaseFence, j *jobRec, a attRec, running bool) error {
 	started := f.Now // a job enters generating once, so this is its first sign of life
-	dl := started.Add(time.Duration(j.TimeoutS+r.o.KillSlackS)*time.Second + generatingSl)
+	ran := started
+	if a.AnnouncedAt != nil && a.AnnouncedAt.Before(ran) {
+		ran = *a.AnnouncedAt // the runner may see the job late (a slow submit, a lease takeover); the provider bills from here
+	}
+	dl := ran.Add(time.Duration(j.TimeoutS+r.o.KillSlackS)*time.Second + generatingSl)
 	return r.moveJob(ctx, tx, f, j, StateGenerating, Event{AttemptID: a.ID, Name: EvRunning, Detail: map[string]any{"announced": a.AnnouncedAt != nil, "status": string(provider.Running)}},
 		set("started_at", store.FormatTime(started)), set("state_deadline_at", store.FormatTime(dl)))
 }

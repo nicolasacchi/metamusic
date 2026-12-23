@@ -35,12 +35,12 @@ func TestCanary_WorstCase_PlanFigures(t *testing.T) {
 	for _, c := range r.Cases {
 		by[c.Case] = c
 	}
-	// C162.4: one 30 s turbo case is 84 143 (take 22 809 + attempt overhead 61 334); a 480 s case 104 843
-	if got := by[runpod.CaseT2M].MaxMicro; got != 84_143 {
-		t.Errorf("t2m = %d, want 84143", got)
+	// C162.4: one 30 s turbo case is 107 143 (take 45 809 with the hang reserve + attempt overhead 61 334); a 480 s case 127 843
+	if got := by[runpod.CaseT2M].MaxMicro; got != 107_143 {
+		t.Errorf("t2m = %d, want 107143", got)
 	}
-	if got := by[runpod.CaseT2MLong].MaxMicro; got != 104_843 {
-		t.Errorf("t2m-long = %d, want 104843", got)
+	if got := by[runpod.CaseT2MLong].MaxMicro; got != 127_843 {
+		t.Errorf("t2m-long = %d, want 127843", got)
 	}
 	var sum int64
 	for _, c := range r.Cases {

@@ -587,8 +587,11 @@ func (e *propEnv) createBatch() {
 	}
 }
 
+// propStopSlackS is the kill_slack_s a serverless batch freezes at the rig's MM_KILL_SLACK_S.
+var propStopSlackS = spend.StopSlackS(15)
+
 func (e *propEnv) tryCreate(n int, principal string, timeoutS int) bool {
-	take := money.ForSeconds(int64(timeoutS+15), propPrice)
+	take := money.ForSeconds(int64(timeoutS+propStopSlackS), propPrice)
 	overhead := money.ForSeconds(200, propPrice)
 	maxMicro := money.MicroUSD(n) * (take + overhead)
 	retry := money.MicroUSD(min(n, 2)) * (take + overhead)
@@ -620,7 +623,7 @@ func (e *propEnv) tryCreate(n int, principal string, timeoutS int) bool {
 	if e.rp != nil {
 		marker = "" // the serverless backend has no style markers: the provider's misbehaviour is scripted on the server
 	}
-	e.r.seedBatch(batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, ceiling: int64(ceiling), recipe: e.recipeFor(marker), workersMax: 2, backend: e.bname})
+	e.r.seedBatch(batchSpec{jobs: n, principal: principal, timeoutS: timeoutS, killSlackS: propStopSlackS, ceiling: int64(ceiling), recipe: e.recipeFor(marker), workersMax: 2, backend: e.bname})
 	e.created++
 	return true
 }
