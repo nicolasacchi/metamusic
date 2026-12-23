@@ -206,7 +206,7 @@ metamusic config check
 
 It validates the whole configuration without opening the database, prints `users: alice:owner,...`
 (names and roles only) and exits non-zero with the offending entry on an error. A deploy with a
-malformed environment caused a long outage once: never skip it and never deploy unattended.
+malformed environment can stop the whole service: never skip it and never deploy unattended.
 
 ### Restart to revoke
 

@@ -57,7 +57,7 @@ as a second axis, and Listener ownership of `read,write`. Rejected from A: letti
 Builds on `main` (migrations to `0016_billing_backend.sql`; next free number at build time, currently **0017**; U1 adds two migrations: ratings per user (0017) and the additive device owner key (**0019**, after R2 took 0018; see Revision 7); the loader rejects
 gaps). Order is fixed by risk: **the privilege-escalation fix lands first with a single Owner, and no non-owner account is provisioned
 in production until lane `u1-view` and the leak sweep are merged.** Deploys are never unattended and the env is validated first
-(deploy-safety rule: a malformed env once caused a 17 h outage).
+(deploy-safety rule: a malformed env can stop the whole service).
 
 ## Decisions recorded by this plan
 
