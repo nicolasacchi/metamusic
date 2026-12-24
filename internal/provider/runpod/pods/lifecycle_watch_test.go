@@ -309,10 +309,19 @@ func TestReconcilePods_RestartLoop(t *testing.T) {
 }
 
 // TestReconcilePods_AnswersLostEndTheBatch: a pod that lost two take answers in a row is stopped ANSWER_LOST, also when it obeyed the stop
-// answer and is gone before the loop looks, and its batch gets no other pod: the take that waits is closed uncharged at once.
+// answer and is gone before the loop looks, however late that is (no dead-man trip for a pod that ended itself), and its batch gets no other
+// pod: the take that waits is closed uncharged at once.
 func TestReconcilePods_AnswersLostEndTheBatch(t *testing.T) {
 	t.Parallel()
-	for name, gone := range map[string]bool{"still listed": false, "already gone": true} {
+	for name, tc := range map[string]struct {
+		gone bool
+		away time.Duration // the loop does not run for this long
+		want string        // the pod's state after the first pass
+	}{
+		"still listed":                   {want: pods.StateTerminating},
+		"already gone":                   {gone: true, want: pods.StateTerminated},
+		"gone while the app was stopped": {gone: true, away: 15 * time.Minute, want: pods.StateTerminated},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newLRig(t)
@@ -326,12 +335,13 @@ func TestReconcilePods_AnswersLostEndTheBatch(t *testing.T) {
 			if resp := decodeResp(t, r.agent(1, idle())); resp.Action != "stop" {
 				t.Fatalf("%+v", resp)
 			}
-			if gone {
+			if tc.gone {
 				r.api.vanish(1)
 			}
+			r.clk.Advance(tc.away)
 			r.tick()
 			row := r.row(r.batchID, 1, 1)
-			if row.State != pods.StateTerminating || row.ErrorCode != "ANSWER_LOST" {
+			if row.State != tc.want || row.ErrorCode != "ANSWER_LOST" {
 				t.Fatalf("pod %s code %s (%s)", row.State, row.ErrorCode, r.events(row.ID))
 			}
 			for _, att := range lost {
