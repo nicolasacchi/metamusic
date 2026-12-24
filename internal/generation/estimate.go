@@ -55,7 +55,7 @@ func (s *Service) quoteBase(st provider.State, fake provider.Quote, coldStartS, 
 		return spend.QuoteParams{}, pq, disabledErr(provider.ReasonEndpointConfig)
 	}
 	return spend.QuoteParams{PricePPH: price, ColdStartS: coldStartS, IdleS: *pq.Endpoint.IdleTimeoutS,
-		WorkersMax: pq.Endpoint.WorkersMax, MaxRuntimeS: maxRuntimeS, KillSlackS: s.o.KillSlackS}, pq, nil
+		WorkersMax: pq.Endpoint.WorkersMax, MaxRuntimeS: maxRuntimeS, KillSlackS: spend.StopSlackS(s.o.KillSlackS)}, pq, nil
 }
 
 // quoteInputs resolves the provider quote of a yue2 estimate from local facts only.

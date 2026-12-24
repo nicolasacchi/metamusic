@@ -465,8 +465,8 @@ func TestEstimate_ACEQuoteMatchesSpend(t *testing.T) {
 	comp := parentItem(lineage.ModeComplete, port)
 	comp.Edit = &generation.Edit{Tracks: []string{"vocals"}}
 	e := x.mustEstimate(agent, "", composeACE(t, "ace-q-1", func(m map[string]any) { m["duration_ds"] = 1800 }), repaintItem(port, 8, 14), comp)
-	// ACE-Step fake backend: cold start 180, idle 20, two workers, kill slack 15, runtime 900; engine_rtf seeds max over A5000 and RTX 4090
-	qp := spend.QuoteParams{PricePPH: 690_000, RTFMilli: 150, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: 15}
+	// ACE-Step fake backend: cold start 180, idle 20, two workers, kill slack 15 plus the hang reserve, runtime 900; engine_rtf seeds max over A5000 and RTX 4090
+	qp := spend.QuoteParams{PricePPH: 690_000, RTFMilli: 150, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: 15 + 120}
 	want := spend.QuoteTakes(qp, []spend.TakeIn{{AudioS: 180, RTFMilli: 150, LoadS: 10}, {AudioS: 30, RTFMilli: 150, LoadS: 10}, {AudioS: 30, RTFMilli: 1200, LoadS: 20}})
 	if e.Cost.Expected != want.ExpectedMicro || e.Cost.Max != want.MaxMicro || e.Cost.Ceiling != want.CeilingMicro || e.Cost.RetryAllowance != want.RetryAllowanceMicro || e.ETAS != want.ETAS {
 		t.Errorf("cost = %+v eta %d, want %+v eta %d", e.Cost, e.ETAS, want, want.ETAS)

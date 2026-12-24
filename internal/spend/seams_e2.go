@@ -21,7 +21,7 @@ type BackendBound struct {
 }
 
 // GlobalBound is the burn rate G = sum workers_max x price (micro-USD per hour) and the worst simultaneous exposure
-// X = sum workers_max x ForSeconds(max_runtime + cold + kill_slack) of all backends.
+// X = sum workers_max x ForSeconds(max_runtime + cold + StopSlackS(kill_slack)) of all backends.
 type GlobalBound struct {
 	GMicroPerHour, XMicro money.MicroUSD
 	Backends              []string // the backends with workers_max > 0

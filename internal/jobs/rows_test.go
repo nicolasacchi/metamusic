@@ -486,7 +486,7 @@ func TestTransition_Row12(t *testing.T) {
 		if j.StartedAt == nil || !r.att(job, 1).InProgressSeen {
 			t.Errorf("started_at %v seen %v", j.StartedAt, r.att(job, 1).InProgressSeen)
 		}
-		if j.StateDeadline == nil || !j.StateDeadline.Equal(j.StartedAt.Add(186*time.Second+15*time.Second+2*time.Minute)) {
+		if j.StateDeadline == nil || !j.StateDeadline.Equal(j.StartedAt.Add(186*time.Second+15*time.Second+60*time.Second)) {
 			t.Errorf("generating deadline %v", j.StateDeadline)
 		}
 	})
@@ -498,9 +498,13 @@ func TestTransition_Row12(t *testing.T) {
 		if code := r.start(spec, r.refOf(job, 1)); code != 200 {
 			t.Fatalf("start %d", code)
 		}
+		announced := r.clk.Now()
 		r.advance(6 * time.Second)
 		r.step() // promotes (nothing to promote) and polls Queued: announced, so generating
 		r.wantState(job, StateGenerating)
+		if j := r.job(job); j.StateDeadline == nil || !j.StateDeadline.Equal(announced.Add(186*time.Second+15*time.Second+60*time.Second)) {
+			t.Errorf("generating deadline %v, want it from the announcement %v", j.StateDeadline, announced)
+		}
 	})
 }
 

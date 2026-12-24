@@ -9,12 +9,12 @@ import (
 )
 
 // The numbers below are computed by hand from the dual rig: list price 690000 uPPH plus the admin's 100000 ppm margin is
-// 759000; yue2 weighs ForSeconds(900+180+15, 759000) = 230863 per worker, ACE-Step ForSeconds(900+300+15, 759000) = 256163,
+// 759000; yue2 weighs ForSeconds(900+180+15+120, 759000) = 256163 per worker, ACE-Step ForSeconds(900+300+15+120, 759000) = 281463,
 // two workers each.
 const (
 	opGBoth = 4 * 759000
-	opXBoth = 2*230863 + 2*256163
-	opXYue  = 2 * 230863
+	opXBoth = 2*256163 + 2*281463
+	opXYue  = 2 * 256163
 )
 
 // dualAdmin is the dual rig's ProviderAdmin over both gates with spend wired for the bound.

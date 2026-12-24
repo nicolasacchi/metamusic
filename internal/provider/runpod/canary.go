@@ -33,7 +33,8 @@ const (
 
 // DefaultCanaryMaxUSD is the per-case ceiling the canary accepts: $0.50 (C79, P.5). It was $0.25 until the
 // minimum-render control (X4): the canary's 16 s scores are now forced to the songwriting minimum (180 s by
-// default), which prices a take like a real song (the main case ceiling is about $0.34).
+// default), which prices a take like a real song. At a dear GPU price the main and cot-full ceilings are above it
+// (each take also reserves the wait for a frozen worker, spend.HangReserveS): the operator then passes --max-usd.
 const DefaultCanaryMaxUSD money.MicroUSD = 500_000
 
 // CanaryCase names one scripted case.

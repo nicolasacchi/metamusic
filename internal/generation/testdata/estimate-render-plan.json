@@ -10,7 +10,7 @@
       "TimeoutS": 140,
       "ExpectedS": 47,
       "ExpectedMicro": 9009,
-      "MaxMicro": 68043,
+      "MaxMicro": 91043,
       "Request": {
         "abc": "X:1\nT:desk\nM:4/4\nL:1/8\nQ:1/4=120\nK:C\nCDEF|GABc|cBAG|FEDC|]\n",
         "cot": "full",
@@ -30,7 +30,7 @@
       "TimeoutS": 140,
       "ExpectedS": 47,
       "ExpectedMicro": 9009,
-      "MaxMicro": 68043,
+      "MaxMicro": 91043,
       "Request": {
         "abc": "X:1\nT:desk\nM:4/4\nL:1/8\nQ:1/4=120\nK:C\nCDEF|GABc|cBAG|FEDC|]\n",
         "cot": "full",
@@ -42,8 +42,8 @@
     }
   ],
   "Expected": 56352,
-  "Max": 136086,
-  "Ceiling": 272172,
+  "Max": 182086,
+  "Ceiling": 364172,
   "Count": 2,
   "RequiresApproval": false
 }

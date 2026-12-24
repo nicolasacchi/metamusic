@@ -196,8 +196,9 @@ func ceilingOfTwo(g *rig) money.MicroUSD {
 	return pv.Cost.Ceiling
 }
 
-// goldenQuote is the golden quote parameters of spend.QuoteTakes (quote_test.go) with the Ears calibration of C339.2.
-var goldenQuote = spend.QuoteParams{PricePPH: 690000, RTFMilli: 680, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: 15}
+// goldenQuote is the golden quote parameters of spend.QuoteTakes (quote_test.go) with the Ears calibration of C339.2 and the slack a
+// serverless batch freezes.
+var goldenQuote = spend.QuoteParams{PricePPH: 690000, RTFMilli: 680, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: spend.StopSlackS(15)}
 
 // TestNightCeiling_GoldenTable pins the quote arithmetic only (the Runner's own take count is pinned by TestNightShift_TierBTrimsToCeiling).
 // It recomputes the table of C374 through spend.QuoteTakes and the Ears term: for each per-night ceiling,
@@ -235,10 +236,10 @@ func TestNightCeiling_GoldenTable(t *testing.T) {
 		plain   cell
 		tierB   cell
 	}{
-		{500_000, cell{2, 419372, 102352}, cell{1, 251852, 84334}},
-		{1_000_000, cell{7, 943587, 262397}, cell{5, 881482, 268334}},
-		{1_500_000, cell{12, 1467802, 422442}, cell{9, 1385186, 452334}},
-		{2_000_000, cell{17, 1992017, 582487}, cell{13, 1888890, 636334}},
+		{500_000, cell{1, 255686, 70343}, cell{1, 297852, 84334}},
+		{1_000_000, cell{5, 894901, 198379}, cell{4, 893556, 222334}},
+		{1_500_000, cell{9, 1406273, 326415}, cell{8, 1489260, 406334}},
+		{2_000_000, cell{13, 1917645, 454451}, cell{11, 1936038, 544334}},
 	} {
 		n, ceil, exp := fit(c.ceiling, false)
 		if got := (cell{n, ceil, exp}); got != c.plain {

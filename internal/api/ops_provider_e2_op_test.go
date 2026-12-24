@@ -57,7 +57,7 @@ func newProviderRig(t *testing.T, aceArmed bool) *jobsRig {
 // The bound of two armed backends at the rig's prices (hand-computed in jobs/provider_e2_op_test.go).
 const (
 	apiGBoth = 4 * 759000
-	apiXBoth = 2*230863 + 2*256163
+	apiXBoth = 2*256163 + 2*281463
 )
 
 func TestGetProviderStatus_PerBackend(t *testing.T) {

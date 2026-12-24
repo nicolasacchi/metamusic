@@ -153,7 +153,7 @@ func TestEstimate_AnalyzeQuoteAndSpec(t *testing.T) {
 	}
 	earsS := spend.EarsExpectedS(12, 40, 150, 40, true) // Luna has a plan score: the pitch stage runs (D-EARS-4)
 	budget := spend.EarsBudgetS(earsS)
-	qp := spend.QuoteParams{PricePPH: 690_000, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: 15, RTFMilli: spend.DefaultRTFMilli}
+	qp := spend.QuoteParams{PricePPH: 690_000, ColdStartS: 180, IdleS: 20, WorkersMax: 2, MaxRuntimeS: 900, KillSlackS: 15 + 120, RTFMilli: spend.DefaultRTFMilli}
 	want := spend.QuoteTakes(qp, []spend.TakeIn{{AudioS: 0, LoadS: 20, EarsS: earsS}}).Takes[0]
 	if tp.TimeoutS != want.TimeoutS || int64(tp.Max) != int64(want.MaxMicro) {
 		t.Errorf("take timeout %d max %d, want %d and %d (fetch 20 s, ears_s %d, budget %d)", tp.TimeoutS, tp.Max, want.TimeoutS, want.MaxMicro, earsS, budget)

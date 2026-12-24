@@ -299,7 +299,7 @@ func DeskWorstCase(p DeskBudgetParams) []DeskBudgetCase {
 	p.ColdStartS, p.IdleS, p.KillSlackS = orInt(p.ColdStartS, 180), orInt(p.IdleS, provisionIdleS), orInt(p.KillSlackS, 15)
 	p.MaxRuntimeS, p.WorkersMax, p.RenderS = orInt(p.MaxRuntimeS, 900), orInt(p.WorkersMax, 2), orInt(p.RenderS, 180)
 	qp := spend.QuoteParams{PricePPH: p.PricePPH, RTFMilli: spend.DefaultRTFMilli, ColdStartS: p.ColdStartS, IdleS: p.IdleS,
-		WorkersMax: p.WorkersMax, MaxRuntimeS: p.MaxRuntimeS, KillSlackS: p.KillSlackS}
+		WorkersMax: p.WorkersMax, MaxRuntimeS: p.MaxRuntimeS, KillSlackS: spend.StopSlackS(p.KillSlackS)}
 	const minAudioS = 30 // the engine's clamp of the synthetic plan recipe
 	quote := func(t spend.TakeIn) DeskBudgetCase {
 		q := spend.QuoteTakes(qp, []spend.TakeIn{t})

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nicolasacchi/metamusic/internal/servertest"
+	"github.com/nicolasacchi/metamusic/internal/spend"
 )
 
 // TestAcceptance_M5_SongPRLoop is the whole close-the-loop story through the real REST and MCP surface, the fake backend and the real
@@ -12,7 +13,9 @@ import (
 // callbacks and moves the comment to addressed, the operator's verdicts move the comment states (fixed resolves, not_yet reopens,
 // worse regresses), a lost keep writes a regression comment on the child, and the critic's verdict never moves anything.
 func TestAcceptance_M5_SongPRLoop(t *testing.T) {
-	l := newM5Loop(t, servertest.Options{Canary: true})
+	caps := spend.DefaultCaps
+	caps.AutoApproveMicro = 1_000_000 // two seeds of a Song PR fit the agent's auto-approve
+	l := newM5Loop(t, servertest.Options{Canary: true, Caps: &caps})
 	h := l.h
 
 	// 1. a keep comment by the operator, a fix comment by the agent (the hook arrives late)
