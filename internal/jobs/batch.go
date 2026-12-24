@@ -236,6 +236,15 @@ func (r *Runner) batchSummary(ctx context.Context, x q, b batchRec, settled mone
 	if cancelled > 0 {
 		body += fmt.Sprintf(", %d cancelled", cancelled)
 	}
+	if failed+cancelled > 0 { // a pod batch says why its pods failed; every other batch has no pod
+		var podCodes string
+		if err := x.QueryRowContext(ctx, `SELECT COALESCE(group_concat(DISTINCT error_code), '') FROM pods WHERE batch_id = ?`, b.ID).Scan(&podCodes); err != nil {
+			return notify.Message{}, err
+		}
+		if podCodes != "" {
+			body += ", pod " + podCodes
+		}
+	}
 	body += " - " + settled.Display() + " provisional"
 	return NoteBatchDone(r.o.PublicURL, b.ID, body), nil
 }

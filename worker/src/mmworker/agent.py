@@ -41,6 +41,7 @@ IDLE_PACE_S = 5.0  # an answered-at-once `wait` (pod not ready yet) is not re-as
 MIN_PACE_S = 1.0  # no poll loop is tighter than this, whatever wait_s the app answered
 TERM_WAIT_S = 150.0  # bound on waiting for a Terminator another thread is running
 FINAL_DONE_TRIES = 3
+MAX_ANSWER_BYTES = (2 << 20) + (64 << 10)  # a take is at most 2 MiB (provider.MaxRunBody), plus the answer around it
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 OVERRUN_GRACE_S = 60.0
 DEFAULT_DEADMAN_S = 600
@@ -70,7 +71,7 @@ def http_post(url: str, body: bytes, timeout: float = POLL_TIMEOUT_S) -> tuple[i
         conn.request("POST", target, body=body, headers={
             "Content-Type": "application/json", "Content-Length": str(len(body)), "User-Agent": user_agent()})
         resp = conn.getresponse()
-        return resp.status, resp.read(1 << 20)
+        return resp.status, resp.read(MAX_ANSWER_BYTES)
     except (OSError, http.client.HTTPException):
         return 0, b""
     finally:
@@ -191,10 +192,34 @@ class Agent:
 
     def _poll(self, state: str, boot: dict[str, Any] | None = None, done: dict[str, Any] | None = None) -> Answer | None:
         """One poll. Feeds the dead-man on a 2xx answer, tightens the deadline, queues cancels. None when it failed."""
-        assert self._watch is not None
         with self._lock:
-            status, raw = self._post(self._url, self._body(state, boot, done))
-            self._last_poll = self._clock()
+            sent = self._send(state, boot, done)
+        return self._received(*sent)
+
+    def _heartbeat(self) -> Answer | None:
+        """The supervisor's `booting` or `busy` poll, skipped while another poll is in flight. The state is read under the poll lock:
+        read before it, the main loop could go idle and poll first, and a late `booting` would read as a container restart. It is
+        read once: the main loop goes idle without the lock, and an idle poll must be the main loop's alone (one without a report
+        tells the app that the take it handed never arrived)."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            state = self.state
+            if state not in ("booting", "busy"):
+                return None
+            sent = self._send(state, None, None)
+        finally:
+            self._lock.release()
+        return self._received(*sent)
+
+    def _send(self, state: str, boot: dict[str, Any] | None, done: dict[str, Any] | None) -> tuple[int, bytes]:
+        """Callers hold the poll lock."""
+        answer = self._post(self._url, self._body(state, boot, done))
+        self._last_poll = self._clock()
+        return answer
+
+    def _received(self, status: int, raw: bytes) -> Answer | None:
+        assert self._watch is not None
         ans = parse_answer(status, raw)
         if ans is None:
             self._log(f"agent: poll failed status {status}")
@@ -253,11 +278,9 @@ class Agent:
             self._exit(EXIT_OVERRUN)
             return
         if self.state in ("booting", "busy") and now - self._last_poll >= self._heartbeat_s:
-            if self._lock.acquire(blocking=False):
-                self._lock.release()
-                ans = self._poll(self.state)
-                if ans is not None and ans.action == "stop":
-                    self.terminate("stop")
+            ans = self._heartbeat()
+            if ans is not None and ans.action == "stop":
+                self.terminate("stop")
 
     def _supervise(self) -> None:  # pragma: no cover - thread wrapper around tick()
         while not self.terminated.wait(self._tick_s):
@@ -328,8 +351,9 @@ class Agent:
         self.state = "busy"
         try:
             start = _PodStart(take.start_url, self._cancel, clock=self._clock, sleep=self._sleep)
+            # the app's ref of a pod take is the attempt id itself (C396.1); another id would read as a provider requeue
             out = self._runner(take, adapter, Uploader(clock=self._clock, sleep=self._sleep), self._clock,
-                               start=start, job_id="pod-" + take.attempt_id, environ=self.env, sleep=self._sleep)
+                               start=start, job_id=take.attempt_id, environ=self.env, sleep=self._sleep)
         except Exception as err:  # noqa: BLE001 - a bug in one take must not stop the pod
             self._log(f"agent: take crashed: {type(err).__name__}")
             out = {"error": "PIPELINE_ERROR: the take crashed"}

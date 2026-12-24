@@ -11,6 +11,7 @@ import (
 	"github.com/nicolasacchi/metamusic/internal/app"
 	"github.com/nicolasacchi/metamusic/internal/config"
 	"github.com/nicolasacchi/metamusic/internal/provider/fake"
+	"github.com/nicolasacchi/metamusic/internal/provider/runpod/pods"
 	"github.com/nicolasacchi/metamusic/internal/store"
 	"github.com/nicolasacchi/metamusic/internal/testtools"
 )
@@ -25,9 +26,13 @@ type PodsOptions struct {
 	Worker *fake.SimWorkerOptions
 	// Config edits the config after the pod defaults are applied (MinTakes, windows, idle).
 	Config func(*config.Config)
+	// API replaces the simulation: the app creates its pods here (the test that runs the real agent, worker/src/mmworker/agent.py, as a
+	// process). Sim and Worker are ignored, Rig.Pods is nil, idle polls are held as in production, and the rig's PublicURL is its own
+	// loopback origin, so the poll, start and upload links it signs can be dialled.
+	API pods.API
 }
 
-// configurePods applies the pod defaults to cfg, builds the simulation and hands it to the app as its pod API.
+// configurePods applies the pod defaults to cfg, builds the simulation and hands it to the app as its pod API (nil with PodsOptions.API).
 func configurePods(tb testing.TB, o Options, cfg *config.Config, ao *app.Options, st *store.Store, clk *Clock) *fake.PodSim {
 	tb.Helper()
 	if o.Backend != "fake" {
@@ -40,6 +45,10 @@ func configurePods(tb testing.TB, o Options, cfg *config.Config, ao *app.Options
 	cfg.PodMaxRuntime, cfg.PodDeadman, cfg.PodOrphanAfter, cfg.PodWindowMax, cfg.PodDiskGB = 6*time.Hour, 10*time.Minute, 180*time.Second, 8*time.Hour, 40
 	if f := o.Pods.Config; f != nil {
 		f(cfg)
+	}
+	if o.Pods.API != nil {
+		ao.M3.PodAPI = o.Pods.API
+		return nil
 	}
 	so := o.Pods.Sim
 	if so.Clock == nil {

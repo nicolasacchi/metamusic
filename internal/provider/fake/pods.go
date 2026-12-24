@@ -24,8 +24,11 @@ import (
 // injected clock, and an agent acts only when the test calls Tick, so a timeline is a pure function of its inputs.
 //
 // The simulated agent follows worker/src/mmworker/agent.py: it polls the signed link from MM_POLL_URL, reports booting, then idle with
-// the boot report, runs a handed take through a SimWorker (the same uploads as the serverless worker), reports it done on the next poll,
-// stops on `stop`, and has a watchdog that ends the pod at MM_DEADLINE_UNIX and after MM_DEADMAN_S without a successful poll.
+// the boot report until an answer acknowledges it, runs a handed take through a SimWorker (it announces the take's start at once, under
+// the attempt id, asks the start link every 15 s whether the attempt is closed, and uploads as the serverless worker does), heartbeats
+// `busy` every 30 s, reports the take done with the worker's own error code when it ends, stops on `stop`, and has a watchdog that ends
+// the pod at MM_DEADLINE_UNIX and after MM_DEADMAN_S without a successful poll. TestAcceptance_Bulk_RealAgent runs the real agent against
+// the same handlers: what the two say must stay the same.
 //
 // Markers (in a recipe's style, read like the other fake: markers; unknown tokens are ignored):
 //
@@ -34,6 +37,7 @@ import (
 //	fake:pod_silent            the agent never polls
 //	fake:pod_crash_mid_take    the agent process dies when it is handed a take (its watchdog lives on)
 //	fake:pod_restart           the container restarts once when it is handed a take
+//	fake:pod_lose_take[=<n>]   the first n (1) answers that hand the pod a take are lost on the wire: to the agent, failed polls
 
 // Marker names of the pod half of the simulated agent.
 const (
@@ -42,14 +46,16 @@ const (
 	MarkPodSilent          = "fake:pod_silent"
 	MarkPodCrashMidTake    = "fake:pod_crash_mid_take"
 	MarkPodRestart         = "fake:pod_restart"
+	MarkPodLoseTake        = "fake:pod_lose_take"
 )
 
 // Defaults of the simulation, in seconds unless noted.
 const (
-	podStartS      = 10 // PROVISIONING until the container starts
-	podBootS       = 45 // weights loaded this long after the container started
-	podRenderS     = 15 // a take with no fake:slow marker
-	podPollEveryS  = 5
+	podStartS      = 10                      // PROVISIONING until the container starts
+	podBootS       = 45                      // weights loaded this long after the container started
+	podRenderS     = 15                      // a take with no fake:slow marker
+	podPollEveryS  = 5                       // IDLE_PACE_S of the agent: between idle polls, and after a refused one
+	podHeartbeatS  = 30                      // HEARTBEAT_S: between the polls of a booting or busy agent
 	podDefaultCost = money.MicroUSD(340_000) // $0.34/h
 	podLogLines    = 50
 )
@@ -61,6 +67,7 @@ type PodMarkers struct {
 	Silent          bool
 	CrashMidTake    bool
 	Restart         bool
+	LoseTake        int
 }
 
 // ParsePodMarkers reads the pod markers of a style (whitespace or comma separated, case-sensitive).
@@ -81,6 +88,11 @@ func ParsePodMarkers(style string) PodMarkers {
 			m.CrashMidTake = true
 		case MarkPodRestart:
 			m.Restart = true
+		case MarkPodLoseTake:
+			m.LoseTake = 1
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				m.LoseTake = n
+			}
 		}
 	}
 	return m
@@ -131,19 +143,24 @@ type simPod struct {
 	agentDead   bool
 	lastOK      time.Time
 	nextPoll    time.Time
-	booting     bool // the next poll reports booting (first poll, or after a restart)
+	booting     bool           // the next poll reports booting (first poll, or after a restart)
+	boot        *pods.PollBoot // the boot report no answer has acknowledged yet
 	restarted   bool
+	lostTakes   int // answers MarkPodLoseTake dropped
 	task        *simTask
 	logs        []string
 	polls, took int
 }
 
 type simTask struct {
-	attemptID string
-	raw       []byte
-	until     time.Time
-	execMS    int64
-	done      *pods.PollDone
+	attemptID      string
+	raw            []byte
+	begun          bool // the start was announced
+	session        *Session
+	started, until time.Time
+	nextStart      time.Time // the next question to the start link
+	cancelled      bool      // an answer's cancel named the attempt
+	done           *pods.PollDone
 }
 
 // PodSim is the fake pod API and its simulated agents. Safe for concurrent use; Tick must not be called concurrently with itself.
@@ -569,78 +586,120 @@ func (p *PodSim) tickPod(ctx context.Context, id string) error {
 			return nil
 		}
 	}
-	if sp.agentDead || sp.marks.Silent || p.cut || now.Before(sp.nextPoll) { // a cut agent reaches nothing: no poll, no upload
+	if sp.agentDead || sp.marks.Silent || p.cut { // a cut agent reaches nothing: no poll, no upload
 		p.mu.Unlock()
 		return nil
 	}
-	handler := p.handler
-	worker := p.worker
-	var req pods.PollRequest
-	req.Agent = pods.PollAgent{Version: "0.0.0-sim", Build: workerBuild}
-	var finished *simTask
-	switch {
-	case sp.booting && now.Before(sp.readyAt):
-		req.State = "booting"
-	case sp.booting: // weights loaded: the boot report goes out with the first idle poll
-		sp.booting = false
-		req.State = "idle"
-		req.Boot = &pods.PollBoot{GPUName: sp.gpu, CUDA: "12.8", WeightsReady: true, LoadS: float64(now.Sub(sp.created) / time.Second)}
-	case sp.task != nil && now.Before(sp.task.until):
-		req.State = "busy"
-		a := sp.task.attemptID
-		req.AttemptID = &a
-	case sp.task != nil:
-		finished = sp.task
-		req.State = "idle"
-	default:
-		req.State = "idle"
+	handler, worker, task := p.handler, p.worker, sp.task
+	if task != nil && task.done == nil {
+		p.mu.Unlock()
+		p.work(ctx, worker, task, now)
+		p.mu.Lock()
+		if sp.deleted != nil {
+			p.mu.Unlock()
+			return nil
+		}
+		if task.done != nil {
+			sp.nextPoll = now // the take just ended: its report does not wait for a heartbeat
+		}
 	}
-	sp.nextPoll = now.Add(podPollEveryS * time.Second)
+	if sp.booting && !now.Before(sp.readyAt) { // weights loaded: the boot report goes out with the first idle poll
+		sp.booting, sp.nextPoll = false, now
+		sp.boot = &pods.PollBoot{GPUName: sp.gpu, CUDA: "12.8", WeightsReady: true, LoadS: float64(now.Sub(sp.created) / time.Second)}
+	}
+	if now.Before(sp.nextPoll) {
+		p.mu.Unlock()
+		return nil
+	}
+	every := podHeartbeatS
+	req := pods.PollRequest{Agent: pods.PollAgent{Version: "0.0.0-sim", Build: workerBuild}}
+	switch {
+	case sp.booting:
+		req.State = "booting"
+	case task != nil && task.done == nil:
+		req.State = "busy"
+		a := task.attemptID
+		req.AttemptID = &a
+	default:
+		every = podPollEveryS
+		req.State, req.Boot = "idle", sp.boot
+		if task != nil {
+			req.Done = task.done
+		}
+	}
+	sp.nextPoll = now.Add(time.Duration(every) * time.Second)
 	p.mu.Unlock()
 	if handler == nil {
 		return errors.New("fake: PodSim has no poll handler (Attach)")
-	}
-	if finished != nil {
-		if finished.done == nil { // the uploads happen once, even when the report that follows is refused
-			finished.done = p.finish(ctx, worker, finished)
-		}
-		req.Done = finished.done
 	}
 	resp, ok, err := p.poll(ctx, handler, sp, req)
 	if err != nil {
 		return err
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if sp.deleted != nil {
+		p.mu.Unlock()
 		return nil
 	}
 	sp.polls++
+	if ok && resp.Action == pods.ActionTake && sp.lostTakes < sp.marks.LoseTake {
+		sp.lostTakes, ok = sp.lostTakes+1, false
+		p.logf(sp, "the answer to a poll was lost")
+	}
 	if !ok {
+		p.mu.Unlock()
 		return nil // refused or failed: the dead-man keeps running
 	}
 	sp.lastOK = p.clk.Now()
-	if finished != nil && sp.task == finished {
-		sp.task = nil
+	if req.State == "idle" { // the answer acknowledged both reports
+		sp.boot, sp.task = nil, nil
 	}
-	return p.act(sp, resp)
+	err = p.act(sp, resp)
+	task = sp.task
+	p.mu.Unlock()
+	if task != nil && !task.begun {
+		p.work(ctx, worker, task, now) // the start is announced when the take is handed, not when its render ends
+	}
+	return err
 }
 
-// finish runs the handed take at the end of its render: the uploads, then the done report of the next poll.
-func (p *PodSim) finish(ctx context.Context, w *SimWorker, t *simTask) *pods.PollDone {
-	status, code := "ok", (*string)(nil)
-	if w != nil {
-		if s, early := w.Begin(ctx, t.raw, t.attemptID, true); early != nil {
-			status = "error"
-			c := "PIPELINE_ERROR"
-			code = &c
-		} else if r := s.Finish(ctx); r.Failed {
-			status = "error"
-			c := "PIPELINE_ERROR"
-			code = &c
+// work is the take's own thread at one instant: the start announcement, the question to the start link every 15 s (closed, or named by a
+// cancel, ends the take), and the uploads when the render is over. It sets t.done when the take ended. Only Tick's goroutine calls it.
+func (p *PodSim) work(ctx context.Context, w *SimWorker, t *simTask, now time.Time) {
+	end := func(at time.Time, r *Result) {
+		d := &pods.PollDone{AttemptID: t.attemptID, Status: "ok", ExecutionMS: at.Sub(t.started).Milliseconds()}
+		if r != nil && r.Failed {
+			code := r.Output.Error.Code
+			d.Status, d.ErrorCode = "error", &code
+		}
+		t.done = d
+	}
+	if !t.begun {
+		t.begun, t.nextStart = true, now.Add(startPollEvery)
+		if w != nil {
+			s, early := w.Begin(ctx, t.raw, t.attemptID, true)
+			if early != nil {
+				end(now.Add(early.Elapsed), early)
+				return
+			}
+			t.session = s
 		}
 	}
-	return &pods.PollDone{AttemptID: t.attemptID, Status: status, ExecutionMS: t.execMS, ErrorCode: code}
+	if !now.Before(t.until) {
+		if t.session == nil {
+			end(t.until, nil)
+			return
+		}
+		r := t.session.Finish(ctx)
+		end(t.until, &r)
+		return
+	}
+	if t.session != nil && !now.Before(t.nextStart) {
+		t.nextStart = now.Add(startPollEvery)
+		if t.cancelled || t.session.Poll(ctx) {
+			end(now, t.session.closedResult())
+		}
+	}
 }
 
 // poll posts one request to the poll handler. ok is false when the handler refused it (the link is bad, the body was refused).
@@ -673,6 +732,9 @@ func (p *PodSim) poll(ctx context.Context, h http.Handler, sp *simPod, req pods.
 // act applies an answer of the poll handler. Callers hold p.mu.
 func (p *PodSim) act(sp *simPod, resp pods.PollResponse) error {
 	now := p.clk.Now()
+	if sp.task != nil && slices.Contains(resp.Cancel, sp.task.attemptID) {
+		sp.task.cancelled = true
+	}
 	switch resp.Action {
 	case pods.ActionStop:
 		if sp.marks.NoSelfTerminate {
@@ -707,7 +769,8 @@ func (p *PodSim) act(sp *simPod, resp pods.PollResponse) error {
 			if mk.slow > 0 {
 				d = mk.slow
 			}
-			sp.task = &simTask{attemptID: in.AttemptID, raw: raw, until: now.Add(d), execMS: d.Milliseconds()}
+			sp.task = &simTask{attemptID: in.AttemptID, raw: raw, started: now, until: now.Add(d)}
+			sp.nextPoll = now.Add(podHeartbeatS * time.Second)
 		}
 	}
 	return nil

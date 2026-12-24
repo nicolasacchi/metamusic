@@ -427,7 +427,7 @@ func (l *Lifecycle) planCreate(b batchInfo, rows []Row, now time.Time) (*createP
 	for i := range rows {
 		r := &rows[i]
 		switch r.ErrorCode {
-		case codeBudget, codeBalance, codeDeadline, codeInvalid:
+		case codeBudget, codeBalance, codeDeadline, codeInvalid, codeAnswerLost:
 			return nil, nil // the supply of this batch ended
 		}
 		if first == nil || r.DeadlineAt.Before(first.DeadlineAt) {

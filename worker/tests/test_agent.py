@@ -198,7 +198,8 @@ def test_agent_take_process_done(sink: Sink) -> None:
     assert app.requests[2]["done"] == done and app.requests[1]["done"] is None
     assert len(sink.puts("/mm-result.json")) == 1 and len(sink.puts("/audio.flac")) == 1
     start = [r for r in sink.requests if r.path == "/start"]
-    assert start and json.loads(start[0].body)["runpod_job_id"] == "pod-" + ATTEMPT
+    # the pod backend's ref of a take is its attempt id (C396.1): any other id reads as a provider requeue
+    assert start and all(json.loads(r.body) == {"runpod_job_id": ATTEMPT} for r in start)
     assert clock_real is clock
 
 
@@ -463,6 +464,88 @@ def test_http_post_roundtrip_and_failure(sink: Sink) -> None:
     status, body = agent_mod.http_post(sink.base + "/p?exp=1&sig=s", b"{}")
     assert status == 200 and body is not None
     assert agent_mod.http_post("http://127.0.0.1:1/p", b"{}", timeout=2) == (0, b"")
+
+
+def test_http_post_reads_the_largest_answer_the_app_sends(sink: Sink) -> None:
+    """A take may be as large as provider.MaxRunBody (2 MiB); a cut answer is no JSON, and the app has already handed the take."""
+    doc = json.dumps({"action": "take", "wait_s": 0, "take": {"x": "a" * ((2 << 20) - 8)}, "cancel": [], "deadline_unix": 1})
+    sink.on("/p", (200, {"_body": doc}))
+    status, body = agent_mod.http_post(sink.base + "/p", b"{}")
+    assert len(body) == len(doc) and agent_mod.parse_answer(status, body) is not None
+
+
+@pytest.mark.parametrize("state", ["booting", "busy"])
+def test_heartbeat_never_polls_for_the_main_loop(state: str) -> None:
+    """The main loop goes idle while the supervisor is about to send its heartbeat: the supervisor must not send an idle poll (its
+    `take` answer would be dropped), nor a stale one after the main loop's (`booting` from a ready pod reads as a restart)."""
+    clock = Clock()
+    app = App(clock, reply("take", take={"x": 1}))
+    a = Rig(clock, app).agent()
+    a._config()
+    a.state = state
+
+    class Turn:
+        """The poll lock; whoever lets it go hands the turn to a main loop that has just gone idle."""
+
+        def __init__(self) -> None:
+            self.held = threading.Lock()
+
+        def acquire(self, blocking: bool = True) -> bool:
+            return self.held.acquire(blocking)
+
+        def release(self) -> None:
+            self.held.release()
+            a.state = "idle"
+
+        def __enter__(self) -> None:
+            self.acquire()
+
+        def __exit__(self, *exc: Any) -> None:
+            self.release()
+
+    a._lock = Turn()  # type: ignore[assignment]
+    clock.now += 31
+    a.tick()
+    assert [r["state"] for r in app.requests] == [state]
+
+
+@pytest.mark.parametrize("state", ["booting", "busy"])
+def test_heartbeat_reads_the_state_once(state: str) -> None:
+    """The main loop writes `idle` without the poll lock, so it can do it between any two reads of the supervisor's heartbeat."""
+
+    class Racing(Agent):
+        locked = False
+
+        @property
+        def state(self) -> str:
+            now = self._state
+            if self.locked:
+                self._state = "idle"  # the main loop goes idle right after this read
+            return now
+
+        @state.setter
+        def state(self, v: str) -> None:
+            self._state = v
+
+    class Lock:
+        def acquire(self, blocking: bool = True) -> bool:
+            a.locked = True
+            return True
+
+        def release(self) -> None:
+            a.locked = False
+
+    clock = Clock()
+    app = App(clock, reply())
+    rig = Rig(clock, app)
+    a = Racing(rig.env, post=app, clock=clock, sleep=clock.sleep, terminator=rig.term, log=rig.logs.append)  # type: ignore[arg-type]
+    a._config()
+    a.state = state
+    a.attempt = ATTEMPT
+    a._lock = Lock()  # type: ignore[assignment]
+    clock.now += 31
+    a.tick()
+    assert [(r["state"], r["attempt_id"]) for r in app.requests] == [(state, ATTEMPT if state == "busy" else None)]
 
 
 def test_supervisor_thread_runs_the_watchdog() -> None:

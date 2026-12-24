@@ -488,6 +488,209 @@ func TestPodPoll_RestartLosesHandedTake(t *testing.T) {
 	}
 }
 
+// TestPodPoll_LostTakeAnswer: an agent that has a take is busy with it until it reports it done, so an idle poll without a report, from a
+// pod whose handed take was never announced, says the answer that handed it was lost. The take is closed ANSWER_LOST without an execution
+// time (settled at its time bound, as after a restart) and the same poll is handed the next one.
+func TestPodPoll_LostTakeAnswer(t *testing.T) {
+	t.Parallel()
+	for _, podState := range []string{"ready", "busy"} { // the loop may not have seen the hand-out yet
+		t.Run(podState, func(t *testing.T) {
+			t.Parallel()
+			r := newSRig(t)
+			r.pod(rigPod, "mm-0190aaaaaaaa", "ready")
+			lost, next := r.queueTake(rigBatch, 200), r.queueTake(rigBatch, 200)
+			if resp := decodeResp(t, r.poll(r.link(rigPod), idle())); resp.Action != "take" {
+				t.Fatalf("%+v", resp)
+			}
+			if podState == "busy" {
+				r.setState(rigPod, "busy")
+			}
+			r.q.RequestCancel(lost)
+			n := r.nudges.Load()
+
+			// the same poll delivered twice: the second copy arrives while the answer to the first is on its way
+			if resp := decodeResp(t, r.poll(r.link(rigPod), idle())); resp.Action != "wait" {
+				t.Fatalf("a duplicate of the poll: %+v", resp)
+			}
+			if a, _ := pods.GetAssignment(context.Background(), r.st.R, lost); a.Status != "" {
+				t.Fatalf("a duplicate of the poll closed the take it handed: %+v", a)
+			}
+
+			r.clk.Advance(5 * time.Second) // the agent's pause after a failed poll
+			resp := decodeResp(t, r.poll(r.link(rigPod), idle()))
+			a, _ := pods.GetAssignment(context.Background(), r.st.R, lost)
+			if a.Status != "lost" || a.ErrorCode != "ANSWER_LOST" || a.DoneAt == nil || a.ExecutionMS != nil {
+				t.Fatalf("the lost take: %+v", a)
+			}
+			if b, _ := pods.GetAssignment(context.Background(), r.st.R, next); resp.Action != "take" || !strings.Contains(string(resp.Take), next) || b.PodID != rigPod || b.Status != "" {
+				t.Fatalf("the poll that showed the loss got %s, next take %+v", resp.Action, b)
+			}
+			if r.nudges.Load() == n || r.q.CancelRequested(lost) {
+				t.Error("the loop was not nudged, or the cancel request of the closed take was kept")
+			}
+			if c := r.count(`SELECT COUNT(*) FROM pod_events WHERE pod_id = ? AND event = 'answer_lost' AND code = 'ANSWER_LOST'`, rigPod); c != 1 {
+				t.Errorf("%d answer_lost events", c)
+			}
+		})
+	}
+}
+
+// loseTakes makes the pod lose the answers that hand it its next n takes: each is handed, and the idle poll 5 s later closes it. It returns
+// the answer to the last of those polls.
+func (r *srig) loseTakes(n int) pods.PollResponse {
+	r.t.Helper()
+	resp := decodeResp(r.t, r.poll(r.link(rigPod), idle()))
+	for range n {
+		if resp.Action != "take" {
+			r.t.Fatalf("no take to lose: %+v", resp)
+		}
+		r.clk.Advance(5 * time.Second)
+		resp = decodeResp(r.t, r.poll(r.link(rigPod), idle()))
+	}
+	return resp
+}
+
+// TestPodPoll_AnswersLostInARow: a second lost answer with no take received in between closes its take, hands out nothing and tells the pod
+// to stop, on every later poll too, and after a restart of the app (the count is in the database).
+func TestPodPoll_AnswersLostInARow(t *testing.T) {
+	t.Parallel()
+	r := newSRig(t)
+	r.pod(rigPod, "mm-0190aaaaaaaa", "ready")
+	for range 4 {
+		r.queueTake(rigBatch, 200)
+	}
+	resp := r.loseTakes(2)
+	if resp.Action != "stop" || !noTake(resp) || r.q.Len(rigBatch) != 2 {
+		t.Fatalf("after two lost answers: %+v, %d takes queued", resp, r.q.Len(rigBatch))
+	}
+	if n := r.count(`SELECT COUNT(*) FROM pod_assignments WHERE status = 'lost' AND error_code = 'ANSWER_LOST'`); n != 2 {
+		t.Fatalf("%d takes lost", n)
+	}
+	r.h = r.handler(-1) // a new process: nothing of the count lived in the old one
+	for _, s := range []string{"idle", "booting"} {
+		if resp := decodeResp(t, r.poll(r.link(rigPod), state(s))); resp.Action != "stop" {
+			t.Errorf("a later %s poll: %+v", s, resp)
+		}
+	}
+	if st := r.str(`SELECT state FROM pods WHERE id = ?`, rigPod); st != "ready" {
+		t.Errorf("the handler moved the pod to %s", st)
+	}
+}
+
+// TestPodPoll_ReceivedTakeResetsTheCount: a take the pod received between two lost answers (announced, or reported) shows that the link
+// works: the pod is not told to stop.
+func TestPodPoll_ReceivedTakeResetsTheCount(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"announced", "reported"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			r := newSRig(t)
+			r.pod(rigPod, "mm-0190aaaaaaaa", "ready")
+			var atts []string
+			for range 5 {
+				atts = append(atts, r.queueTake(rigBatch, 200))
+			}
+			if resp := r.loseTakes(1); resp.Action != "take" || !strings.Contains(string(resp.Take), atts[1]) {
+				t.Fatalf("%+v", resp)
+			}
+			if how == "announced" {
+				r.exec(`UPDATE job_attempts SET announced_at = ?, announced_ref = id WHERE id = ?`, store.FormatTime(r.clk.Now()), atts[1])
+			}
+			r.setState(rigPod, "busy")
+			r.clk.Advance(time.Minute)
+			if resp := decodeResp(t, r.poll(r.link(rigPod), idle().with("done", done(atts[1], "error", 1)))); resp.Action != "take" {
+				t.Fatalf("%+v", resp)
+			}
+			r.clk.Advance(5 * time.Second)
+			resp := decodeResp(t, r.poll(r.link(rigPod), idle())) // the answer with the third take was lost
+			if resp.Action != "take" || !strings.Contains(string(resp.Take), atts[3]) {
+				t.Fatalf("two losses with a take received in between: %+v", resp)
+			}
+		})
+	}
+}
+
+// TestPodPoll_LostAnswerToAReport: the lost answer had acknowledged one take's report and handed the next. The agent repeats the report,
+// which closes nothing, and its first poll without one shows the loss.
+func TestPodPoll_LostAnswerToAReport(t *testing.T) {
+	t.Parallel()
+	r := newSRig(t)
+	r.pod(rigPod, "mm-0190aaaaaaaa", "ready")
+	first, second := r.queueTake(rigBatch, 200), r.queueTake(rigBatch, 200)
+	decodeResp(t, r.poll(r.link(rigPod), idle()))
+	r.setState(rigPod, "busy")
+	r.clk.Advance(time.Minute)
+	report := idle().with("done", done(first, "ok", 1))
+	if resp := decodeResp(t, r.poll(r.link(rigPod), report)); resp.Action != "take" {
+		t.Fatalf("%+v", resp)
+	}
+	r.clk.Advance(5 * time.Second)
+	if resp := decodeResp(t, r.poll(r.link(rigPod), report)); resp.Action != "wait" {
+		t.Fatalf("the repeated report: %+v", resp)
+	}
+	if a, _ := pods.GetAssignment(context.Background(), r.st.R, second); a.Status != "" {
+		t.Fatalf("the repeated report closed %+v", a)
+	}
+	r.clk.Advance(5 * time.Second)
+	decodeResp(t, r.poll(r.link(rigPod), idle()))
+	a, _ := pods.GetAssignment(context.Background(), r.st.R, first)
+	b, _ := pods.GetAssignment(context.Background(), r.st.R, second)
+	if a.Status != "ok" || b.Status != "lost" || b.ErrorCode != "ANSWER_LOST" {
+		t.Fatalf("first %+v, second %+v", a, b)
+	}
+}
+
+// TestPodPoll_CanaryClosesNothing: a canary pod is handed nothing, so its polls prove nothing about a take.
+func TestPodPoll_CanaryClosesNothing(t *testing.T) {
+	t.Parallel()
+	r := newSRig(t)
+	ctx := context.Background()
+	if err := pods.InsertIntent(ctx, r.st.W, pods.NewPod{ID: rigPod, Name: "mm-c0190aaaaaaa", Kind: pods.KindCanary, BatchID: rigBatch, N: 1, GPUTry: 1, GPUType: "NVIDIA GeForce RTX 4090",
+		ImageDigest: "ghcr.io/example/mm-worker@sha256:" + strings.Repeat("a", 64), PricePPH: 300000, DeadlineAt: r.deadl, PollExp: pods.PollExpFor(r.deadl), At: rigNow}); err != nil {
+		t.Fatal(err)
+	}
+	att := r.take(rigBatch)
+	r.exec(`UPDATE pod_assignments SET pod_id = ?, handed_at = ? WHERE attempt_id = ?`, rigPod, store.FormatTime(rigNow), att)
+	r.clk.Advance(time.Minute)
+	decodeResp(t, r.poll(r.link(rigPod), idle()))
+	if a, _ := pods.GetAssignment(ctx, r.st.R, att); a.Status != "" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// TestPodPoll_LostTakeAnswerNeedsProof: nothing but an idle poll without a report closes a take, and never one the agent announced.
+func TestPodPoll_LostTakeAnswerNeedsProof(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		body     func(att string) pollIn
+		announce bool
+		status   string
+	}{
+		"announced":        {func(string) pollIn { return idle() }, true, ""},
+		"busy":             {func(att string) pollIn { return state("busy").with("attempt_id", att) }, false, ""},
+		"reports it":       {func(att string) pollIn { return idle().with("done", done(att, "ok", 1)) }, false, "ok"},
+		"reports another":  {func(string) pollIn { return idle().with("done", done("01900000-0000-7000-8000-0000000cffff", "ok", 1)) }, false, ""},
+		"the lost control": {func(string) pollIn { return idle() }, false, "lost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newSRig(t)
+			r.pod(rigPod, "mm-0190aaaaaaaa", "ready")
+			att := r.queueTake(rigBatch, 200)
+			decodeResp(t, r.poll(r.link(rigPod), idle()))
+			r.setState(rigPod, "busy")
+			if tc.announce {
+				r.exec(`UPDATE job_attempts SET announced_at = ?, announced_ref = id WHERE id = ?`, store.FormatTime(r.clk.Now()), att)
+			}
+			r.clk.Advance(time.Minute)
+			decodeResp(t, r.poll(r.link(rigPod), tc.body(att)))
+			if a, _ := pods.GetAssignment(context.Background(), r.st.R, att); a.Status != tc.status {
+				t.Fatalf("assignment %+v, want status %q", a, tc.status)
+			}
+		})
+	}
+}
+
 // TestPodPoll_CancelListed: a handed take the runner cancelled is listed in `cancel` until it is done; a take cancelled before
 // hand-out is never listed (the backend drops it from memory).
 func TestPodPoll_CancelListed(t *testing.T) {

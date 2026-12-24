@@ -40,6 +40,7 @@ const (
 	AssignNotHanded  = "not_handed"
 	AssignCancelled  = "cancelled"
 	codeWorkerReboot = "WORKER_RESTARTED"
+	codeAnswerLost   = "ANSWER_LOST"
 )
 
 // Row is one row of the pods table (only what the lifecycle and the poll handler read). ProviderRef is the RunPod pod id: it never leaves this
@@ -301,8 +302,31 @@ func CloseAssignment(ctx context.Context, db DB, attemptID, status, code string,
 
 // MarkLost records every handed, not-done assignment of a pod as lost with the given code (a restart, an orphan) and returns their attempt ids.
 func MarkLost(ctx context.Context, db DB, podID, code string, at time.Time) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `UPDATE pod_assignments SET done_at = ?, status = 'lost', error_code = ?
+	return markLost(ctx, db, `UPDATE pod_assignments SET done_at = ?, status = 'lost', error_code = ?
 		WHERE pod_id = ? AND handed_at IS NOT NULL AND done_at IS NULL RETURNING attempt_id`, store.FormatTime(at), code, podID)
+}
+
+// MarkAnswerLost is MarkLost (ANSWER_LOST) for a take whose answer never reached the pod: handed at or before handedBy, and its start never
+// announced.
+func MarkAnswerLost(ctx context.Context, db DB, podID string, handedBy, at time.Time) ([]string, error) {
+	return markLost(ctx, db, `UPDATE pod_assignments SET done_at = ?, status = 'lost', error_code = ?
+		WHERE pod_id = ? AND handed_at <= ? AND done_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM job_attempts a WHERE a.id = pod_assignments.attempt_id AND a.announced_at IS NOT NULL)
+		RETURNING attempt_id`, store.FormatTime(at), codeAnswerLost, podID, store.FormatTime(handedBy))
+}
+
+// AnswersLostInARow counts the takes of a pod closed ANSWER_LOST since the last one it is known to have received (its start was announced,
+// or the pod reported it done).
+func AnswersLostInARow(ctx context.Context, db DB, podID string) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pod_assignments l WHERE l.pod_id = ?1 AND l.status = 'lost' AND l.error_code = ?2
+		AND NOT EXISTS (SELECT 1 FROM pod_assignments d JOIN job_attempts a ON a.id = d.attempt_id
+			WHERE d.pod_id = ?1 AND d.handed_at >= l.handed_at AND (d.status IN ('ok','error') OR a.announced_at IS NOT NULL))`, podID, codeAnswerLost).Scan(&n)
+	return n, err
+}
+
+func markLost(ctx context.Context, db DB, update string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, update, args...)
 	if err != nil {
 		return nil, err
 	}

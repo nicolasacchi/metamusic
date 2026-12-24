@@ -282,6 +282,15 @@ func TestSimWorker_StartHandshake(t *testing.T) {
 		}
 	})
 
+	t.Run("409 is an answer: the worker renders on", func(t *testing.T) {
+		t.Parallel()
+		up := &recUploader{startCode: func(int) int { return 409 }}
+		sim := fake.NewSimWorker(fake.SimWorkerOptions{Uploader: up, HeaderOnlyFLAC: headerOnly, TempDir: t.TempDir()})
+		if r := sim.Run(context.Background(), inputFor(t, spec("j", 1, "pop", 186)), "ref"); r.Failed || len(up.names()) == 0 {
+			t.Errorf("%+v %v", r, up.names())
+		}
+	})
+
 	t.Run("start failing for 60 s", func(t *testing.T) {
 		t.Parallel()
 		clk := clocktest.NewManual(t0)

@@ -308,6 +308,69 @@ func TestReconcilePods_RestartLoop(t *testing.T) {
 	}
 }
 
+// TestReconcilePods_AnswersLostEndTheBatch: a pod that lost two take answers in a row is stopped ANSWER_LOST, also when it obeyed the stop
+// answer and is gone before the loop looks, however late that is (no dead-man trip for a pod that ended itself), and its batch gets no other
+// pod: the take that waits is closed uncharged at once.
+func TestReconcilePods_AnswersLostEndTheBatch(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		gone bool
+		away time.Duration // the loop does not run for this long
+		want string        // the pod's state after the first pass
+	}{
+		"still listed":                   {want: pods.StateTerminating},
+		"already gone":                   {gone: true, want: pods.StateTerminated},
+		"gone while the app was stopped": {gone: true, away: 15 * time.Minute, want: pods.StateTerminated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newLRig(t)
+			lost := []string{r.queue(), r.queue()}
+			waiting := r.queue()
+			r.walkToReady()
+			for range 2 {
+				r.agent(1, idle())
+				r.clk.Advance(5 * time.Second)
+			}
+			if resp := decodeResp(t, r.agent(1, idle())); resp.Action != "stop" {
+				t.Fatalf("%+v", resp)
+			}
+			if tc.gone {
+				r.api.vanish(1)
+			}
+			r.clk.Advance(tc.away)
+			r.tick()
+			row := r.row(r.batchID, 1, 1)
+			if row.State != tc.want || row.ErrorCode != "ANSWER_LOST" {
+				t.Fatalf("pod %s code %s (%s)", row.State, row.ErrorCode, r.events(row.ID))
+			}
+			for _, att := range lost {
+				if a, _ := pods.GetAssignment(context.Background(), r.st.R, att); a.Status != "lost" || a.ErrorCode != "ANSWER_LOST" {
+					t.Errorf("%+v", a)
+				}
+			}
+			if a, _ := pods.GetAssignment(context.Background(), r.st.R, waiting); a.Status != "cancelled" || a.ErrorCode != "ANSWER_LOST" || r.q.Len(r.batchID) != 0 {
+				t.Errorf("the take that waited: %+v", a)
+			}
+			r.step(61 * time.Second)
+			r.step(10 * time.Second)
+			r.queue() // whatever is queued later finds no pod
+			for range 5 {
+				r.step(time.Minute)
+			}
+			if row = r.row(r.batchID, 1, 1); row.State != pods.StateTerminated || row.ErrorCode != "ANSWER_LOST" {
+				t.Errorf("pod %s code %s", row.State, row.ErrorCode)
+			}
+			if r.api.nCreates() != 1 || len(r.tripped()) != 0 {
+				t.Errorf("%d creates, trips %v", r.api.nCreates(), r.tripped())
+			}
+			if ev := r.events(row.ID); strings.Count(ev, "answer_lost") != 2 || !strings.Contains(ev, "supply_ended") {
+				t.Errorf("events %s", ev)
+			}
+		})
+	}
+}
+
 // quiet keeps the pod alive with busy polls for d, then stops polling.
 func (r *lrig) quiet(d time.Duration) {
 	for end := r.clk.Now().Add(d); r.clk.Now().Before(end); {

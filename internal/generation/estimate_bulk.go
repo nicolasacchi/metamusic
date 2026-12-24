@@ -185,23 +185,36 @@ func (pe *podEstimate) plan(takes []*planTake) error {
 	return pe.takeLimit(len(takes))
 }
 
-// podQuoteInputs resolves the pod's quote inputs from local facts: the price is the dearest configured card (the backend's quote) with
-// the margin, one worker, no cold start or idle (those are pod terms). The RTF is learned as for any yue2 estimate.
+// podQuoteInputs is podQuoteBase and the takes to quote with it.
 func (s *Service) podQuoteInputs(ctx context.Context, pl *planner, st provider.State, pe *podEstimate, ears earsPlan) (spend.QuoteParams, provider.Quote, []spend.TakeIn, error) {
+	qp, pq, err := s.podQuoteBase(ctx, st, pe)
+	if err != nil {
+		return qp, pq, nil, err
+	}
+	takes := make([]spend.TakeIn, len(pl.takes))
+	for i, t := range pl.takes {
+		takes[i] = pl.quoteTakeIn(i, t, ears)
+	}
+	return qp, pq, takes, nil
+}
+
+// podQuoteBase resolves the pod's quote inputs from local facts: the price is the dearest configured card (the backend's quote) with
+// the margin, one worker, no cold start or idle (those are pod terms). The RTF is learned as for any yue2 estimate.
+func (s *Service) podQuoteBase(ctx context.Context, st provider.State, pe *podEstimate) (spend.QuoteParams, provider.Quote, error) {
 	pq := fakePodQuote(st.Backend)
 	switch {
 	case st.Quote != nil:
 		pq = *st.Quote
 	case st.Mode != provider.ModeFake:
-		return spend.QuoteParams{}, pq, nil, disabledErr(provider.ReasonQuoteStale)
+		return spend.QuoteParams{}, pq, disabledErr(provider.ReasonQuoteStale)
 	}
 	price := spend.EffectivePrice(pq, s.o.PriceMarginPPM)
 	if price <= 0 {
-		return spend.QuoteParams{}, pq, nil, disabledErr(provider.ReasonCatalogUnreadable)
+		return spend.QuoteParams{}, pq, disabledErr(provider.ReasonCatalogUnreadable)
 	}
 	rtf, ok, err := s.o.Spend.RTFMilli(ctx, s.o.Store.R, pq.GPUClasses)
 	if err != nil {
-		return spend.QuoteParams{}, pq, nil, fmt.Errorf("generation: rtf: %w", err)
+		return spend.QuoteParams{}, pq, fmt.Errorf("generation: rtf: %w", err)
 	}
 	if !ok {
 		rtf = spend.DefaultRTFMilli
@@ -212,12 +225,7 @@ func (s *Service) podQuoteInputs(ctx context.Context, pl *planner, st provider.S
 	}
 	// IdleS is the column floor: estimates.idle_s and batches.idle_s are CHECK >= 1, so a pod batch freezes 1 (the plan said 0; the pod's own
 	// idle window is quote_json.pod.idle_s). QuotePod ignores it: boot and idle are pod terms.
-	qp := spend.QuoteParams{PricePPH: price, RTFMilli: rtf, WorkersMax: 1, IdleS: podColumnIdleS, MaxRuntimeS: int(maxRun / time.Second), KillSlackS: s.o.KillSlackS}
-	takes := make([]spend.TakeIn, len(pl.takes))
-	for i, t := range pl.takes {
-		takes[i] = pl.quoteTakeIn(i, t, ears)
-	}
-	return qp, pq, takes, nil
+	return spend.QuoteParams{PricePPH: price, RTFMilli: rtf, WorkersMax: 1, IdleS: podColumnIdleS, MaxRuntimeS: int(maxRun / time.Second), KillSlackS: s.o.KillSlackS}, pq, nil
 }
 
 // price quotes the batch with QuotePod (the canary: one take, no re-creation) and freezes the pod terms. ErrPodRuntime is 422
@@ -227,11 +235,20 @@ func (pe *podEstimate) price(qp spend.QuoteParams, pq provider.Quote, takes []sp
 	if pe.canary {
 		recreate = 0
 	}
-	q, err := spend.QuotePod(spend.PodQuoteParams{Base: qp, BootS: pe.cfg.BootS, IdleS: pe.cfg.IdleS, SlackS: pe.cfg.SlackS,
-		OverrunS: spend.PodOverrunGraceS + spend.PodPassS, MaxRuntimeS: pe.cfg.MaxRuntimeS, MaxRecreate: recreate}, takes)
+	params := spend.PodQuoteParams{Base: qp, BootS: pe.cfg.BootS, IdleS: pe.cfg.IdleS, SlackS: pe.cfg.SlackS,
+		OverrunS: spend.PodOverrunGraceS + spend.PodPassS, MaxRuntimeS: pe.cfg.MaxRuntimeS, MaxRecreate: recreate}
+	q, err := spend.QuotePod(params, takes)
 	if errors.Is(err, spend.ErrPodRuntime) {
-		return spend.BatchQuote{}, perr(http.StatusUnprocessableEntity, "BATCH_TOO_LARGE", "the batch does not fit the pod runtime limit", map[string]any{
-			"reason": "pod_runtime", "max_runtime_s": pe.cfg.MaxRuntimeS})
+		msg, details := "the batch does not fit the pod runtime limit", map[string]any{"reason": "pod_runtime", "max_runtime_s": pe.cfg.MaxRuntimeS}
+		plain := slices.Clone(takes)
+		for i := range plain {
+			plain[i].EarsS = 0
+		}
+		if _, err := spend.QuotePod(params, plain); err == nil { // only the listening checks are too much
+			msg += "; without the listening checks (options.tier_b false) it would"
+			details["fits_without_tier_b"] = true
+		}
+		return spend.BatchQuote{}, perr(http.StatusUnprocessableEntity, "BATCH_TOO_LARGE", msg, details)
 	}
 	if err != nil {
 		return spend.BatchQuote{}, err

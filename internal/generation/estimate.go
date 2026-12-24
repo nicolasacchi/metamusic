@@ -209,7 +209,7 @@ func (s *Service) estimate(ctx context.Context, p auth.Principal, in EstimateIn,
 			return Estimate{}, err
 		}
 	}
-	ears, err := s.resolveEars(ctx, pl, st, in.TierB) // the listening check: spec, needs and budget of the takes that have one (C339.3)
+	ears, err := s.resolveEars(ctx, pl, st, pod, in.TierB) // the listening check: spec, needs and budget of the takes that have one (C339.3)
 	if err != nil {
 		return Estimate{}, err
 	}
