@@ -1,13 +1,13 @@
 -- id,
-01900000-0000-7000-8000-000000009004|completed|reroll_seed|yue2|fake|180|356|38372|78220|clean|3|0|0|
+01900000-0000-7000-8000-000000009004|completed|reroll_seed|yue2|fake|180|356|38372|103520|clean|3|0|0|
 -- kind,
-reserve|78220|take|runpod-serverless|
+reserve|103520|take|runpod-serverless|
 reserve|42167|attempt_overhead|runpod-serverless|
 settle|211|execution|runpod-serverless|
 settle|0|overhead|runpod-serverless|
-residual|120176|held|runpod-serverless|
+residual|145476|held|runpod-serverless|
 bill|4389|reconcile|fake|
-release|120176|reconciled|runpod-serverless|
+release|145476|reconciled|runpod-serverless|
 -- engine,
 yue2|syn-song-04-s1005|{"cot":"full","id":"syn-song-04-s1005","lyrics":"[Verse 1]\nmosa kovi visa\n[Chorus]\nmosa neko netu","seed":1005,"style":"synthetic pop, 120 bpm"}|
 -- operator,

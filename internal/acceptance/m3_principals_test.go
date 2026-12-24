@@ -22,6 +22,15 @@ func m3Rig(t *testing.T) *servertest.Rig {
 	return servertest.New(t, servertest.Options{Fixture: true, M2c: true, M3: true, Backend: "fake"})
 }
 
+// m3RigWideDay is m3Rig with room for six takes in an agent's day: such a batch is over the agent's takes limit, so it awaits approval,
+// and is not refused by the daily cap.
+func m3RigWideDay(t *testing.T) *servertest.Rig {
+	t.Helper()
+	caps := spend.DefaultCaps
+	caps.AgentDailyMicro = 2_000_000
+	return servertest.New(t, servertest.Options{Fixture: true, M2c: true, M3: true, Backend: "fake", Caps: &caps})
+}
+
 var m3HumanOps = []struct{ op, method, path string }{
 	{"create_generation_human", "POST", "/human/api/generations"},
 	{"approve_batch", "POST", "/human/api/batches/" + lt.BatchAwaiting + "/approve"},
@@ -93,7 +102,7 @@ func awaitingBatchOverStdio(t *testing.T, sess *mcp.ClientSession) map[string]an
 // TestStdio_ApproveRefused: a stdio principal creates a batch that needs approval but can never give it.
 func TestStdio_ApproveRefused(t *testing.T) {
 	t.Parallel()
-	r := m3Rig(t)
+	r := m3RigWideDay(t)
 	sess := r.Stdio(t, auth.ScopeRead, auth.ScopeWrite, auth.ScopeGenerate, auth.ScopeAdmin)
 	b := awaitingBatchOverStdio(t, sess)
 	if b["state"] != "awaiting_confirmation" {
@@ -259,9 +268,7 @@ func TestSpend_ConcurrentCreatesNeverExceedCap(t *testing.T) {
 // awaiting, and approve or reject answer 409 BATCH_NOT_PENDING (production bug of 2026-10-16).
 func TestAcceptance_CancelAwaitingBatchWithdrawsApproval(t *testing.T) {
 	t.Parallel()
-	caps := spend.DefaultCaps
-	caps.AgentDailyMicro = 2_000_000 // six takes: over the takes limit, inside the day
-	r := servertest.New(t, servertest.Options{Fixture: true, M2c: true, M3: true, Backend: "fake", Caps: &caps})
+	r := m3RigWideDay(t)
 	agent, _ := r.Agent(t, auth.ScopeRead, auth.ScopeWrite, auth.ScopeGenerate)
 	e := obj(agent.OK(t, "POST", "/api/generations/estimate", map[string]any{"items": []any{map[string]any{"mode": "new_seed", "parent_track_id": lt.TrackLuna, "n_seeds": 6}}}))
 	resp := agent.Do(t, "POST", "/api/generations", map[string]any{"confirmation_token": e["confirmation_token"]}, "Idempotency-Key", "cancel-awaiting")
