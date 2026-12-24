@@ -17,9 +17,10 @@ import (
 // namePrefix is the prefix of every pod this server creates (C390.1).
 const namePrefix = "mm-"
 
-// Codes of a pod row that end a batch's pod supply: a refused overhead reserve (C396.3), an insufficient balance (C392.3) and a batch past
-// its window. A take submitted after one of them could never be handed out.
-var supplyEndedCodes = []string{"BUDGET_EXCEEDED", "BALANCE", "POD_DEADLINE"}
+// Codes of a pod row that end a batch's pod supply: a refused overhead reserve (C396.3), an insufficient balance (C392.3), a batch past
+// its window, and a pod that kept losing its take answers (the cause is on the way to the app, where a second pod would lose them too). A
+// take submitted after one of them could never be handed out.
+var supplyEndedCodes = []string{codeBudget, codeBalance, codeDeadline, codeAnswerLost}
 
 // SubmitError is a refusal of Submit that never reached a pod. Code "BAD_REQUEST" is read by the runner (the errShape contract of
 // C77.4) and ends the attempt SUBMIT_REJECTED without charge: nothing ran.
@@ -226,12 +227,16 @@ func (b *Backend) Poll(ctx context.Context, r provider.Ref) (provider.RemoteStat
 	}
 	switch a.Status {
 	case "":
-	case AssignOK, AssignError:
-		st := provider.Completed
-		if a.Status == AssignError {
-			st = provider.Failed
+	case AssignOK:
+		return provider.RemoteStatus{State: provider.Completed, Raw: "OK", ExecutionMS: a.ExecutionMS}, nil
+	case AssignError:
+		// the worker's code as the runner reads it from any backend: the "CODE: " prefix of the error text (a bare code would end a
+		// DEADLINE as WORKER_LOST, and leave the /2 gate open after a CONTRACT_VERSION, when no mm-result.json carries it)
+		text := ""
+		if a.ErrorCode != "" {
+			text = a.ErrorCode + ": reported by the pod agent"
 		}
-		return provider.RemoteStatus{State: st, Raw: strings.ToUpper(a.Status), ExecutionMS: a.ExecutionMS, ErrorText: a.ErrorCode}, nil
+		return provider.RemoteStatus{State: provider.Failed, Raw: "ERROR", ExecutionMS: a.ExecutionMS, ErrorText: text}, nil
 	case AssignLost:
 		return provider.RemoteStatus{State: provider.Failed, Raw: "LOST", ErrorText: a.ErrorCode}, nil // no execution time: settled at its time bound
 	default: // not_handed, cancelled: never reached a pod

@@ -86,6 +86,7 @@ jobs:
           [ "$(printf '1.4\n%s\n' "$v" | sort -V | head -n1)" = 1.4 ] || { echo "metaflac $v < 1.4"; exit 1; }
           command -v fluidsynth
           fluidsynth --version
+          python3 -c 'import sys; assert sys.version_info >= (3, 11), sys.version' # TestAcceptance_Bulk_RealAgent runs the worker's pod agent on it
           echo "MM_REQUIRE_MEDIA_TOOLS=1" >> "$GITHUB_ENV"
           echo "MM_REQUIRE_FLUIDSYNTH=1" >> "$GITHUB_ENV"
       - name: test (shard ${{ matrix.shard }} of 6)

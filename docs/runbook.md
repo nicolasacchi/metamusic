@@ -790,7 +790,7 @@ startup and by `metamusic config check`, which prints `pod backend: on|off`, `po
 | Variable | Default | Meaning |
 |---|---|---|
 | `MM_POD_BACKEND` | `0` | build the backend (needs `MM_POD_IMAGE`, `MM_POD_GPU_TYPES`) |
-| `MM_POD_IMAGE` | none | `<ref>@sha256:<64 hex>`, the yue2 digest the serverless endpoint runs |
+| `MM_POD_IMAGE` | none | `<ref>@sha256:<64 hex>`, a yue2 worker digest published from the 2026-12-24 pod agent fix (`fix-pod-ref`) or later, not the older digest the serverless endpoint is pinned to: images before 2026-11-22 have no `MODE=agent`, and those up to this fix announce a wrong ref, so every take reads as a provider requeue; the `pod-selfterm` canary renders nothing and cannot show it |
 | `MM_POD_GPU_TYPES` | none | ordered catalog GPU type ids, 1..4 (the cheapest 24 GB type; an extra type makes the quote dearer) |
 | `MM_POD_MIN_TAKES` / `MM_POD_MAX_TAKES` | 30 (10..100) / 100 (30..100) | batch size bounds |
 | `MM_POD_BOOT_S` | 1200 (300..3600) | boot allowance; `MM_JOB_TTL` must be at least this plus 10 minutes |
@@ -861,8 +861,10 @@ the compose environment are set up once; the key file is created and deleted per
 1. **Pod key (the operator's account).** A RunPod key restricted to pods (read and write), catalog read and billing read. Create
    `runpod-pod.env` (mode 0600, exactly `RUNPOD_POD_KEY`) in the secrets directory only for the window (see `deploy/compose.example.yml`). If RunPod cannot
    restrict the key, `runpod probe --pods` reports `too_broad` and arming then needs `--accept-broad-pod-key` (audited); decide that beforehand.
-2. **Environment and deploy, attended.** In the compose file set `MM_POD_BACKEND=1`, `MM_POD_IMAGE` (the `ref@sha256:` digest the serverless endpoint
-   runs), `MM_POD_GPU_TYPES` (ordered; the quote prices the dearest listed type, so a second type makes every batch dearer) and `MM_JOB_TTL` of at least
+2. **Environment and deploy, attended.** In the compose file set `MM_POD_BACKEND=1`, `MM_POD_IMAGE` (the `ref@sha256:` of a yue2 worker
+   image published from the 2026-12-24 pod agent fix or later, **not** the older digest the serverless endpoint is pinned to: images before 2026-11-22
+   have no `MODE=agent`, those up to this fix announce a wrong ref and lose their takes, and the `pod-selfterm` canary cannot show it, because it
+   renders nothing), `MM_POD_GPU_TYPES` (ordered; the quote prices the dearest listed type, so a second type makes every batch dearer) and `MM_JOB_TTL` of at least
    `MM_POD_BOOT_S` plus 10 minutes. Run `metamusic config check` (expect `pod backend: on`, `pod key: present`), take a backup, disarm serverless,
    drain (`scripts/deploy-preflight.sh`), deploy, check the startup log. The pinned 3B weights must download without a token from a fresh machine (the
    agent never carries a Hugging Face token).
@@ -905,6 +907,9 @@ at the window end the loop stops pods with code `window_ended` (the next poll an
 2. A trip deletes every live `mm-*` pod (M3's trip action). The operator has no CLI command that raises one; they come from the loop's own evidence.
 3. As last resort delete the pod in the RunPod console: it is the one named `mm-` followed by 12 hex characters (a canary pod `mm-c` followed by 11); the
    server sees it gone, closes the row and settles its lifetime. Spend is bounded by the pod's own deadline and the account balance.
+
+A pod that ends `ANSWER_LOST` lost two take answers in a row on the way from the app: two takes are charged at their time bound, the others end uncharged and no
+second pod is made. Look for what cuts large answers between the app and RunPod (the reverse proxy first) before you start the batch again.
 
 Then confirm with `metamusic runpod status --backend runpod-pod` that no pod is live, and read `list_pods` or `/jobs` for alerts. `scripts/deploy-preflight.sh`
 refuses a deploy while a pod is live.

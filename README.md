@@ -103,7 +103,7 @@ Snapshots run daily at `MM_BACKUP_AT` and can be started from the UI or by an ag
 | `MM_EARS_TRANSCRIBE_RTF_MILLI` | The same for the vocal pitch contour, added only for takes that have a plan score (default 40, 0..2000). |
 | `MM_ANALYZE_FETCH_S` | Seconds an analyze job spends fetching its input audio (default 20, 5..300); used by the quote of an on-demand analyze. |
 | `MM_POD_BACKEND` | `0` (default) or `1`: build the bulk pod backend `runpod-pod`. It stays disarmed until the operator arms it, and `runpod-pod.env` (the pod key) must exist during a bulk window only. Needs `MM_POD_IMAGE` and `MM_POD_GPU_TYPES`. |
-| `MM_POD_IMAGE` | The worker image of a pod, `<ref>@sha256:<64 hex>` (the digest the serverless endpoint runs). Required with `MM_POD_BACKEND=1`; a tag is refused. |
+| `MM_POD_IMAGE` | The worker image of a pod, `<ref>@sha256:<64 hex>` (a yue2 worker digest published from the 2026-12-24 pod agent fix or later, not the older digest the serverless endpoint is pinned to: see `docs/runbook.md`). Required with `MM_POD_BACKEND=1`; a tag is refused. |
 | `MM_POD_GPU_TYPES` | Ordered RunPod catalog GPU type ids a pod may use (1 to 4, comma separated, the cheapest 24 GB type first). Required with `MM_POD_BACKEND=1`. The pod quote prices the most expensive listed type. |
 | `MM_POD_MIN_TAKES` | Smallest pod batch in takes (default 30, 10..100): a smaller batch is not worth a boot. |
 | `MM_POD_MAX_TAKES` | Largest pod batch in takes (default 100, 30..100); never below `MM_POD_MIN_TAKES`. |

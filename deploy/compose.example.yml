@@ -37,7 +37,9 @@ services:
       # unset or 0 nothing is built and no pod key is read. Turn on only for an attended bulk window, after the pod key file,
       # a probe and the self-termination canary. Placeholders below; no key ever goes here (it is the secret file runpod-pod.env).
       # MM_POD_BACKEND: "1"
-      # MM_POD_IMAGE: registry.example.com/metamusic-worker@sha256:<64 hex>   # the digest the serverless endpoint runs
+      # A yue2 worker digest published from the 2026-12-24 pod agent fix or later, NOT the older digest the serverless endpoint is
+      # pinned to: images before 2026-11-22 have no MODE=agent, those up to this fix lose their takes (docs/runbook.md).
+      # MM_POD_IMAGE: registry.example.com/metamusic-worker@sha256:<64 hex>
       # MM_POD_GPU_TYPES: "<catalog GPU type id>"      # ordered, 1..4; the quote prices the dearest
       # MM_JOB_TTL: 2h                                 # at least MM_POD_BOOT_S plus 10 minutes
       # MM_POD_WINDOW_MAX: 8h                          # a window ends this long after arming (30 min idle shutdown is fixed)

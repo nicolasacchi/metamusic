@@ -300,6 +300,38 @@ func TestPodEstimate_NeedsAgent(t *testing.T) {
 	}
 }
 
+// TestPodEstimate_ListeningCheck: with `ears` open on the pod backend a pod batch follows the Tier B rule like any other (C397.7), over the
+// pod's own cached quote, which has no idle timeout: on by default and on request, its budget inside the take's timeout and the deadline.
+func TestPodEstimate_ListeningCheck(t *testing.T) {
+	t.Parallel()
+	x := podRig(t)
+	x.svc.UseEarsQuote(earsCfg)
+	x.cacheFreshQuote(provider.BackendFakePod, provider.Quote{Backend: provider.BackendFakePod, ListPricePPH: 340_000, GPUClasses: []string{"RTX 4090"},
+		Endpoint: provider.EndpointConfig{Type: provider.EndpointTypePod, WorkersMax: 1, GPUCount: 1, ImageDigest: "sha256:" + strings.Repeat("4", 64)}})
+	est := func(tierB *bool) (generation.Estimate, podTake) {
+		t.Helper()
+		in := podIn(x, 29)
+		in.TierB = tierB
+		in.Items = append([]generation.Item{earsRecipe("pod-ears", enLyrics, "melody", nil)}, in.Items...)
+		e, err := x.podEstimate(human, in)
+		if err != nil {
+			t.Fatalf("tier_b %v: %v", tierB, err)
+		}
+		return e, x.podTakes(e)[0]
+	}
+	off, offTake := est(tbool(false))
+	budget := spend.EarsBudgetS(spend.EarsExpectedS(firstTake(off).ExpectedAudioS, earsCfg.LoadS, earsCfg.RTFMilli, earsCfg.TranscribeRTFMilli, false))
+	for name, tierB := range map[string]*bool{"auto": nil, "asked for": tbool(true)} {
+		on, take := est(tierB)
+		if !firstTake(on).TierB || strings.Join(take.Needs, ",") != "agent,ears,v2" {
+			t.Errorf("%s: on = %v, needs %v", name, firstTake(on).TierB, take.Needs)
+		}
+		if take.TimeoutS != offTake.TimeoutS+budget || on.Pod.DeadlineS < off.Pod.DeadlineS+budget {
+			t.Errorf("%s: timeout %d (without the check %d, budget %d), deadline %d (%d)", name, take.TimeoutS, offTake.TimeoutS, budget, on.Pod.DeadlineS, off.Pod.DeadlineS)
+		}
+	}
+}
+
 // TestPodEstimate_QuotedByQuotePod: the money of a pod estimate is QuotePod's, in integer micro-USD, with the pod overhead inside the
 // batch maximum and one re-creation inside the ceiling; the canary is one take with no re-creation.
 func TestPodEstimate_QuotedByQuotePod(t *testing.T) {
@@ -399,6 +431,35 @@ func TestPodEstimate_RuntimeRefused(t *testing.T) {
 	pe := wantProblem(t, err, 422, "BATCH_TOO_LARGE")
 	if pe.Details["reason"] != "pod_runtime" {
 		t.Errorf("details %v", pe.Details)
+	}
+}
+
+// TestPodEstimate_RuntimeRefusalNamesTierB: when only the listening checks make a batch too long for a pod, the refusal says that it fits
+// without them; when it is too long anyway, it does not.
+func TestPodEstimate_RuntimeRefusalNamesTierB(t *testing.T) {
+	t.Parallel()
+	x := podRig(t)
+	x.svc.UseEarsQuote(earsCfg)
+	in := podIn(x, 29)
+	in.Items = append(in.Items, earsRecipe("pod-ears", enLyrics, "melody", nil))
+	in.TierB = tbool(false)
+	plain, err := x.podEstimate(human, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.TierB = nil // auto
+	for _, tc := range []struct {
+		maxRuntimeS int
+		fits        any
+	}{{plain.Pod.DeadlineS, true}, {plain.Pod.DeadlineS - 1, nil}} {
+		cfg := testPodConfig()
+		cfg.MaxRuntimeS = tc.maxRuntimeS
+		x.svc.UsePods(cfg)
+		_, err := x.podEstimate(human, in)
+		pe := wantProblem(t, err, 422, "BATCH_TOO_LARGE")
+		if pe.Details["reason"] != "pod_runtime" || pe.Details["fits_without_tier_b"] != tc.fits {
+			t.Errorf("limit %d: details %v, want fits_without_tier_b %v", tc.maxRuntimeS, pe.Details, tc.fits)
+		}
 	}
 }
 

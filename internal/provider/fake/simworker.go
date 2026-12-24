@@ -240,7 +240,7 @@ func (s *Session) announce(ctx context.Context) announceResult {
 		case err == nil && code == http.StatusGone:
 			s.closed = true
 			return announceClosed
-		case err == nil && code >= 200 && code < 300:
+		case err == nil && (code >= 200 && code < 300 || code == http.StatusConflict): // 409: the app knows both ids; start.py renders on
 			return announceOK
 		case err == nil && code >= 400 && code < 500 && code != 408 && code != 429:
 			return announceFailed

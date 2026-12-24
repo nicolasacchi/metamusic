@@ -239,7 +239,7 @@ func TestPodSim_AgentLifecycle(t *testing.T) {
 		switch {
 		case req.State == "idle" && !handed:
 			handed = true
-			resp.Action, resp.Take = pods.ActionTake, takeDoc(t, attempt, "pop fake:slow=20")
+			resp.Action, resp.Take = pods.ActionTake, takeDoc(t, attempt, "pop fake:slow=40")
 		case req.Done != nil:
 			resp.Action = pods.ActionStop
 		}
@@ -271,7 +271,7 @@ func TestPodSim_AgentLifecycle(t *testing.T) {
 			done = q.Done
 		}
 	}
-	if boots != 1 || busy == 0 || done == nil || done.AttemptID != attempt || done.Status != "ok" || done.ExecutionMS != 20_000 {
+	if boots != 1 || busy != 1 || done == nil || done.AttemptID != attempt || done.Status != "ok" || done.ExecutionMS != 40_000 {
 		t.Errorf("boots %d, busy polls %d, done %+v", boots, busy, done)
 	}
 	rec := r.sim.Pods()[0]
@@ -463,8 +463,11 @@ func TestPodSim_NoHandler(t *testing.T) {
 
 func TestParsePodMarkers(t *testing.T) {
 	t.Parallel()
-	m := fake.ParsePodMarkers("pop, fake:pod_boot_slow=90 fake:pod_silent fake:pod_no_self_terminate\nfake:pod_crash_mid_take fake:pod_restart fake:other=1 fake:pod_boot_slow=-3")
-	if m.BootSlow != 90*time.Second || !m.Silent || !m.NoSelfTerminate || !m.CrashMidTake || !m.Restart {
+	m := fake.ParsePodMarkers("pop, fake:pod_boot_slow=90 fake:pod_silent fake:pod_no_self_terminate\nfake:pod_crash_mid_take fake:pod_restart fake:pod_lose_take fake:other=1 fake:pod_boot_slow=-3")
+	if m.BootSlow != 90*time.Second || !m.Silent || !m.NoSelfTerminate || !m.CrashMidTake || !m.Restart || m.LoseTake != 1 {
+		t.Errorf("markers %+v", m)
+	}
+	if m := fake.ParsePodMarkers("fake:pod_lose_take=3"); m.LoseTake != 3 {
 		t.Errorf("markers %+v", m)
 	}
 	if z := fake.ParsePodMarkers("pop fake:slow=3 fake:pod_boot_slow=x"); z != (fake.PodMarkers{}) {
@@ -472,18 +475,20 @@ func TestParsePodMarkers(t *testing.T) {
 	}
 }
 
-// podUploader answers every start and put with success and records the uploaded artifact names' order of arrival.
+// podUploader answers every start and put with success, counts them and records what each start announced.
 type podUploader struct {
-	mu     sync.Mutex
-	puts   int
-	starts int
-	code   int
+	mu        sync.Mutex
+	puts      int
+	starts    int
+	announced []string
+	code      int
 }
 
-func (u *podUploader) Start(context.Context, string, []byte) (int, error) {
+func (u *podUploader) Start(_ context.Context, _ string, body []byte) (int, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.starts++
+	u.announced = append(u.announced, string(body))
 	return http.StatusOK, nil
 }
 
@@ -497,8 +502,55 @@ func (u *podUploader) Put(context.Context, string, []byte, string) (int, error) 
 	return http.StatusCreated, nil
 }
 
+// TestPodSim_TakeSpeaksAsTheAgent: the simulated agent says what agent.py says about a take, when it says it: the start is announced at the
+// hand-out under the bare attempt id (the pod backend's ref), asked again every 15 s, and a cancel in a poll's answer ends the render as
+// ATTEMPT_CLOSED with nothing uploaded.
+func TestPodSim_TakeSpeaksAsTheAgent(t *testing.T) {
+	t.Parallel()
+	const attempt = "01900000-0000-7000-8000-0000000b0004"
+	up := &podUploader{}
+	w := fake.NewSimWorker(fake.SimWorkerOptions{Uploader: up, HeaderOnlyFLAC: func(uint64, float64) []byte { return []byte("fLaC") }, TempDir: t.TempDir()})
+	r := newPodRig(t, "", func(o *fake.PodSimOptions) { o.Worker = w })
+	var handedAt time.Time
+	var done *pods.PollDone
+	var doneAt time.Time
+	r.h.next = func(_ int, req pods.PollRequest) (pods.PollResponse, int) {
+		resp := pods.PollResponse{Action: pods.ActionWait, WaitS: 20, Cancel: []string{}}
+		switch {
+		case req.State == "idle" && handedAt.IsZero():
+			handedAt = r.clk.Now()
+			resp.Action, resp.Take = pods.ActionTake, takeDoc(t, attempt, "pop fake:slow=100")
+		case req.State == "busy":
+			resp.Cancel = []string{attempt}
+		case req.Done != nil:
+			done, doneAt = req.Done, r.clk.Now()
+			resp.Action = pods.ActionStop
+		}
+		return resp, http.StatusOK
+	}
+	r.create(t, podT0.Add(3*time.Hour), 600)
+	for handedAt.IsZero() {
+		r.tick(t, 5*time.Second)
+	}
+	if want := `{"runpod_job_id":"` + attempt + `"}`; up.starts != 1 || up.announced[0] != want {
+		t.Fatalf("announced at the hand-out: %q, want %s", up.announced, want)
+	}
+	for range 20 {
+		r.tick(t, 5*time.Second)
+	}
+	if done == nil || done.Status != "error" || done.ErrorCode == nil || *done.ErrorCode != "ATTEMPT_CLOSED" || up.puts != 0 {
+		t.Fatalf("done %+v after a cancel, %d puts", done, up.puts)
+	}
+	if d := doneAt.Sub(handedAt); d != 45*time.Second || done.ExecutionMS != d.Milliseconds() {
+		t.Errorf("the cancelled take ended after %s (reported %d ms), want at the first start question after the 30 s heartbeat", d, done.ExecutionMS)
+	}
+	if up.starts != 3 {
+		t.Errorf("%d starts, want the announcement, the questions at 15 s and 30 s, and none once a poll cancelled the take", up.starts)
+	}
+}
+
 // TestPodSim_RendersTheTake: with a worker the agent uploads the take's artifacts (once, whatever the fate of the report that follows) and
-// reports it ok; a worker that cannot upload makes the report an error with a fixed code.
+// reports it ok; a worker that cannot upload makes the report an error with the worker's code.
 func TestPodSim_RendersTheTake(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -537,7 +589,7 @@ func TestPodSim_RendersTheTake(t *testing.T) {
 					done = q.Done
 				}
 			}
-			if done == nil || done.Status != tc.status || (tc.status == "error" && (done.ErrorCode == nil || *done.ErrorCode != "PIPELINE_ERROR")) {
+			if done == nil || done.Status != tc.status || (tc.status == "error" && (done.ErrorCode == nil || *done.ErrorCode != "UPLOAD_FAILED")) {
 				t.Fatalf("done = %+v, want %s", done, tc.status)
 			}
 			if tc.status == "ok" && (up.starts != 1 || up.puts == 0) {

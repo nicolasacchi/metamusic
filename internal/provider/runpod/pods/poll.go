@@ -30,6 +30,13 @@ const (
 	HoldS = 20
 	// handoutMarginS is the fixed term of the hand-out rule: now + timeout_s + K + 30 s <= deadline_at.
 	handoutMarginS = 30
+	// answerLostAfter is how old a hand-out must be before an idle poll can say its answer was lost: a copy of the poll that got the take,
+	// delivered late, is younger. A lost answer usually shows 5 s later (the agent's pause after a failed poll, IDLE_PACE_S); when the
+	// connection was already dead at the hand-out the next poll may come sooner, and then it is the one after it that closes the take.
+	answerLostAfter = 3 * time.Second
+	// maxAnswersLost is how many take answers in a row a pod may lose. A cause that repeats (a proxy that cuts large answers, a body the
+	// agent cannot read) would otherwise charge every take of the batch for nothing.
+	maxAnswersLost = 2
 )
 
 // Poll actions.
@@ -206,13 +213,26 @@ func (p *Poller) handle(w http.ResponseWriter, r *http.Request) {
 		write(w, resp)
 		return
 	}
+	if row.Kind == KindBatch && req.State != "busy" {
+		// the loop moves the pod to terminating with its code (Lifecycle.answersLost); until it has, every poll is told the same
+		n, err := AnswersLostInARow(ctx, p.o.Store.R, row.ID)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "INTERNAL", "internal error")
+			return
+		}
+		if n >= maxAnswersLost {
+			resp.Action = ActionStop
+			write(w, resp)
+			return
+		}
+	}
 	if resp.Cancel, err = p.cancelList(ctx, row.ID); err != nil {
 		fail(w, http.StatusInternalServerError, "INTERNAL", "internal error")
 		return
 	}
 	resp.Action, resp.WaitS = ActionWait, HoldS
 	canHand := row.Kind == KindBatch && req.State == "idle" && !obs.restarted &&
-		(row.State == StateReady || (row.State == StateBusy && obs.doneRecorded))
+		(row.State == StateReady || (row.State == StateBusy && (obs.doneRecorded || obs.answerLost)))
 	if !canHand {
 		write(w, resp)
 		return
@@ -316,9 +336,10 @@ type observation struct {
 	changed      bool // something the loop should see: a first poll, a done, a restart
 	doneRecorded bool // this request recorded the done of the pod's handed take (or repeated it)
 	restarted    bool
+	answerLost   bool // the take handed to the pod never reached it and was closed
 }
 
-// observe records what the request reports (C395.3, C395.5) in one transaction.
+// observe records what the request reports (C395.3, C395.5), and what an idle poll proves about a handed take, in one transaction.
 func (p *Poller) observe(ctx context.Context, row Row, req *PollRequest, now time.Time) (observation, error) {
 	var obs observation
 	at := store.FormatTime(now)
@@ -365,6 +386,22 @@ func (p *Poller) observe(ctx context.Context, row Row, req *PollRequest, now tim
 			}
 		}
 		closed = append(closed, lost...)
+	}
+	// An agent polls idle without a report only when it has no take: from the answer that hands one until its report is acknowledged it is
+	// busy, and it polls busy or idle with the report (agent.py: run, _run_take, _heartbeat). So a take the pod still holds here was in an
+	// answer that never arrived. A take whose start was announced did arrive, whatever this poll says.
+	if req.State == "idle" && req.Done == nil && row.Kind == KindBatch {
+		lost, err := MarkAnswerLost(ctx, tx, row.ID, now.Add(-answerLostAfter), now)
+		if err != nil {
+			return obs, err
+		}
+		if len(lost) > 0 {
+			obs.answerLost, obs.changed = true, true
+			if err := AppendEvent(ctx, tx, row.ID, Event{At: now, Event: "answer_lost", Code: codeAnswerLost, Detail: map[string]any{"lost": len(lost)}}); err != nil {
+				return obs, err
+			}
+			closed = append(closed, lost...)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return obs, err

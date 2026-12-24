@@ -94,7 +94,8 @@ type Options struct {
 	ObjStore bool
 	// Pods (BULK-S1, C399.13) builds the fake pod backend `fake-pod` over a fake.PodSim: the real pods.Backend, poll route and lifecycle
 	// loop, with simulated agents that poll the rig's own poll handler and upload through its own upload handlers. It needs Backend "fake".
-	// Rig.Pods is the simulation; PodRound drives one deterministic round of the runner, the lifecycle and the agents.
+	// Rig.Pods is the simulation; PodRound drives one deterministic round of the runner, the lifecycle and the agents. PodsOptions.API
+	// replaces the simulation with the test's own pod API (the real agent as a process).
 	Pods *PodsOptions
 	// MorningBuilder replaces the Morning Crate's side builder (M6N-X1: morningtest.Fake, so a crate builds without a media tool run);
 	// nil => the production builder.
@@ -215,7 +216,7 @@ type Rig struct {
 	// built whenever a backend exists (started only with Options.Runner).
 	// ObjStore is the bucket of an Options.ObjStore rig (nil otherwise).
 	ObjStore *objstoretest.Server
-	// Pods is the pod simulation of an Options.Pods rig (nil otherwise).
+	// Pods is the pod simulation of an Options.Pods rig (nil otherwise, and with PodsOptions.API).
 	Pods       *fake.PodSim
 	Fake       *fake.Backend
 	Backend    provider.Backend
@@ -346,8 +347,9 @@ func New(tb testing.TB, o Options) *Rig {
 	}
 	// M4a OIDC rig: serve on loopback and publish exactly that origin (go-sdk refuses metadata URLs that are neither
 	// https nor loopback and needs the metadata's resource to equal the URL it dialled), then start the stub provider.
+	// The rig of the real pod agent does the same: the agent dials the links the app signs with PublicURL.
 	var unstarted *httptest.Server
-	if o.OIDC {
+	if o.OIDC || (o.Pods != nil && o.Pods.API != nil) {
 		unstarted = httptest.NewUnstartedServer(nil)
 		cfg.PublicURL = "http://" + unstarted.Listener.Addr().String()
 		tb.Cleanup(func() {
@@ -355,6 +357,8 @@ func New(tb testing.TB, o Options) *Rig {
 				_ = unstarted.Listener.Close()
 			}
 		})
+	}
+	if o.OIDC {
 		r.OIDC = startOIDC(tb, &cfg, clock)
 	}
 

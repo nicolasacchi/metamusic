@@ -174,8 +174,10 @@ func (w *podWorld) pickPodMarker(timeoutS int) string {
 	e := w.e
 	n := e.rng.IntN(100)
 	switch {
-	case n < 55:
+	case n < 50:
 		return ""
+	case n < 55:
+		return fmt.Sprintf("%s=%d", fake.MarkPodLoseTake, 1+e.rng.IntN(3))
 	case n < 70:
 		return fmt.Sprintf("fake:slow=%d", 10+e.rng.IntN(max(timeoutS-30, 10)))
 	case n < 78:

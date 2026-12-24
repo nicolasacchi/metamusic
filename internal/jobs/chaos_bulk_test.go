@@ -2,9 +2,11 @@ package jobs
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nicolasacchi/metamusic/internal/money"
 	"github.com/nicolasacchi/metamusic/internal/provider"
 	"github.com/nicolasacchi/metamusic/internal/provider/fake"
 	"github.com/nicolasacchi/metamusic/internal/spend"
@@ -215,3 +217,96 @@ type namedBackend struct {
 func (n namedBackend) Name() string { return n.name }
 
 func providerNamed(name string) provider.Backend { return namedBackend{name: name} }
+
+// TestChaos_PodLosesATakeAnswer: the answer that hands the pod its first take is lost on the wire. The pod's next idle poll says so, the
+// take ends ANSWER_LOST (no retry, as after a container restart) and the pod runs the rest of the batch and ends on the stop answer. One
+// take is charged for work that never ran, at its time bound and inside its own reserve; nothing trips and nothing is settled in excess.
+func TestChaos_PodLosesATakeAnswer(t *testing.T) {
+	t.Parallel()
+	e, w, b := podChaos(t, 5, fake.MarkPodLoseTake)
+	w.podRounds(400, 10*time.Second, w.settledAndGone)
+	failed := 0
+	for _, j := range b.Jobs {
+		switch e.r.state(j) {
+		case StateCompleted:
+		case StateFailed:
+			failed++
+			if n := e.r.count(`SELECT COUNT(*) FROM job_attempts WHERE job_id = ?`, j); n != 1 {
+				t.Errorf("the lost take has %d attempts, want no retry", n)
+			}
+		default:
+			t.Errorf("job %s ended %s", j, e.r.state(j))
+		}
+	}
+	if n := e.r.count(`SELECT COUNT(*) FROM pod_assignments WHERE status = 'lost' AND error_code = 'ANSWER_LOST'`); failed != 1 || n != 1 {
+		t.Errorf("%d failed jobs, %d assignments ANSWER_LOST, want one of each", failed, n)
+	}
+	if ps := w.sim.Pods(); len(ps) != 1 || ps[0].DeletedBy != "stop" {
+		t.Errorf("pods = %+v: want the one pod, ended on the stop answer", ps)
+	}
+	if n := e.r.count(`SELECT COUNT(*) FROM provider_trips`); n != 0 {
+		t.Errorf("%d trips", n)
+	}
+	unknown, take := e.r.ledger(b.Batch, "settle", "execution_unknown"), e.r.ledger(b.Batch, "reserve", "take")/int64(len(b.Jobs))
+	if n := e.r.count(`SELECT COUNT(*) FROM ledger WHERE kind = 'settle' AND reason = 'execution_unknown'`); n != 1 || unknown <= 0 || unknown > take {
+		t.Errorf("%d time-bound settles of %d in all, want one inside the take's reserve %d", n, unknown, take)
+	}
+	if x := e.r.ledger(b.Batch, "settle", "excess"); x != 0 {
+		t.Errorf("excess %d", x)
+	}
+	// The meter settles the pod's whole lifetime, the seconds the lost take was held included (it has no execution time to take off), so the
+	// batch pays the time bound on top of the lifetime: exactly that, inside its reserves.
+	var life, price int64
+	if err := e.r.st.R.QueryRow(`SELECT SUM(lifetime_s), MAX(price_pph_micro_usd) FROM pods WHERE batch_id = ?`, b.Batch).Scan(&life, &price); err != nil {
+		t.Fatal(err)
+	}
+	lifetime, settled := int64(money.ForSeconds(life, money.MicroUSD(price))), e.r.ledger(b.Batch, "settle", "")
+	if d := settled - lifetime - unknown; d > 0 || d < -int64(money.ForSeconds(int64(len(b.Jobs)), money.MicroUSD(price))) { // each take's milliseconds round to a second
+		t.Errorf("settled %d, want the pod's lifetime %d and the time bound %d", settled, lifetime, unknown)
+	}
+	if reserved := e.r.ledger(b.Batch, "reserve", ""); settled > reserved {
+		t.Errorf("settled %d of %d reserved", settled, reserved)
+	}
+}
+
+// TestChaos_PodLosesEveryTakeAnswer: every answer that hands out a take is lost (a proxy that cuts large answers). Two takes are charged,
+// at their time bounds; the pod stops ANSWER_LOST, no second pod is made, the other 38 takes end at once and uncharged, the batch finishes,
+// nothing trips, and the operator's batch message names the code.
+func TestChaos_PodLosesEveryTakeAnswer(t *testing.T) {
+	t.Parallel()
+	e, w, b := podChaos(t, 40, fake.MarkPodLoseTake+"=1000")
+	start := e.r.clk.Now()
+	w.podRounds(200, 10*time.Second, w.settledAndGone)
+	if d := e.r.clk.Now().Sub(start); d > 10*time.Minute {
+		t.Errorf("the batch took %s to end", d)
+	}
+	if n := e.r.count(`SELECT COUNT(*) FROM pod_assignments WHERE status = 'lost'`); n != 2 {
+		t.Errorf("%d takes lost, want 2", n)
+	}
+	if ps := w.sim.Pods(); len(ps) != 1 || ps[0].DeletedBy != "stop" {
+		t.Errorf("pods = %+v: want one, ended on the stop answer", ps)
+	}
+	if c := e.r.str(`SELECT error_code FROM pods`); c != "ANSWER_LOST" {
+		t.Errorf("pod code %s", c)
+	}
+	charged := e.r.count(`SELECT COUNT(DISTINCT job_id) FROM ledger WHERE kind = 'settle' AND job_id IS NOT NULL AND micro_usd > 0`)
+	if n := e.r.count(`SELECT COUNT(*) FROM jobs WHERE state = 'failed'`); n != len(b.Jobs) || charged != 2 {
+		t.Errorf("%d of %d takes failed, %d charged, want all and 2", n, len(b.Jobs), charged)
+	}
+	if n := e.r.count(`SELECT COUNT(*) FROM jobs WHERE error_code IN ('SUBMIT_REJECTED','PROVIDER_CANCELLED')`); n != len(b.Jobs)-2 {
+		t.Errorf("%d takes refused: %s", n, e.r.str(`SELECT group_concat(error_code) FROM (SELECT DISTINCT error_code FROM jobs)`))
+	}
+	take := e.r.ledger(b.Batch, "reserve", "take") / int64(len(b.Jobs))
+	if u := e.r.ledger(b.Batch, "settle", "execution_unknown"); u != 2*take {
+		t.Errorf("time bounds %d, want twice the take's reserve %d", u, take)
+	}
+	if n := e.r.count(`SELECT COUNT(*) FROM provider_trips`); n != 0 || e.r.ledger(b.Batch, "settle", "excess") != 0 {
+		t.Errorf("%d trips, excess %d", n, e.r.ledger(b.Batch, "settle", "excess"))
+	}
+	if s := e.r.str(`SELECT state FROM batches WHERE id = ?`, b.Batch); s != "finished" {
+		t.Errorf("batch %s", s)
+	}
+	if m, ok := e.r.findNote("Batch done"); !ok || !strings.Contains(m.Body, "40 failed, pod ANSWER_LOST") {
+		t.Errorf("the batch message does not name the pod's code: %q", m.Body)
+	}
+}

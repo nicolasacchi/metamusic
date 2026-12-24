@@ -169,10 +169,22 @@ func TestPodBackend_PollStates(t *testing.T) {
 	failed := x.mustSubmit(rigBatch)
 	decodeResp(t, x.poll(x.link(rigPod), idle()))
 	x.clk.Advance(5 * time.Second)
-	decodeResp(t, x.poll(x.link(rigPod), idle().with("done", done(failed, "error", 1))))
+	report := done(failed, "error", 1)
+	report["error_code"] = "DEADLINE"
+	decodeResp(t, x.poll(x.link(rigPod), idle().with("done", report)))
 	st = x.status(failed)
 	if st.State != provider.Failed || st.ExecutionMS == nil || *st.ExecutionMS != 5000 {
 		t.Fatalf("failed: %+v", st)
+	}
+	// the runner reads the worker's code from the "CODE: " prefix of the text (C73.2), as it does for a serverless worker
+	if !strings.HasPrefix(st.ErrorText, "DEADLINE: ") {
+		t.Fatalf("failed: ErrorText %q does not carry the worker's code as a prefix", st.ErrorText)
+	}
+	anon := x.mustSubmit(rigBatch)
+	decodeResp(t, x.poll(x.link(rigPod), idle()))
+	decodeResp(t, x.poll(x.link(rigPod), idle().with("done", done(anon, "error", 1))))
+	if st = x.status(anon); st.State != provider.Failed || st.ErrorText != "" {
+		t.Fatalf("failed without a code: %+v", st)
 	}
 
 	// lost: a failure without an execution time (settled at its time bound, rule 3) naming the code
@@ -293,6 +305,19 @@ func TestPodBackend_SubmitRefusalsByShape(t *testing.T) {
 	if _, err := x.b.Submit(bg(), base); err != nil { // the unmodified take is fine
 		t.Fatal(err)
 	}
+}
+
+// TestPodBackend_RefusesAfterAnswersLost: a batch whose pod kept losing its take answers takes no more takes, though its re-creation is unused.
+func TestPodBackend_RefusesAfterAnswersLost(t *testing.T) {
+	t.Parallel()
+	x := newBRig(t)
+	x.pod(rigPod, podName, "ready")
+	x.mustSubmit(rigBatch)
+	if err := pods.Transition(bg(), x.st.W, rigPod, "ready", "terminating", pods.Move{At: rigNow, Code: "ANSWER_LOST"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := x.submit(rigBatch, 186)
+	wantRefusal(t, err, "answers lost")
 }
 
 func TestPodBackend_RejectsInputs(t *testing.T) {

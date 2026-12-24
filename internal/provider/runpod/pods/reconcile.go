@@ -144,6 +144,12 @@ func (l *Lifecycle) observe(ctx context.Context, row Row) (pod Pod, gone bool, e
 // watch is one step of a booting, ready or busy batch pod.
 func (l *Lifecycle) watch(ctx context.Context, row Row, st provider.State) error {
 	now := l.now()
+	// before the pod is read: the poll handler already told it to stop, so it may be gone, and that is not a pod lost for another reason
+	if n, err := AnswersLostInARow(ctx, l.o.Store.R, row.ID); err != nil {
+		return err
+	} else if n >= maxAnswersLost {
+		return l.answersLost(ctx, row, n)
+	}
 	pod, gone, err := l.observe(ctx, row)
 	if err != nil {
 		if errors.Is(err, store.ErrLeaseLost) {
@@ -319,6 +325,16 @@ func (l *Lifecycle) idleSince(ctx context.Context, row Row) (since time.Time, wo
 		}
 	}
 	return since, open > 0, nil
+}
+
+// answersLost stops a pod that lost maxAnswersLost take answers in a row, ANSWER_LOST, and with it the batch's pod supply: the takes that
+// wait are closed uncharged and later ones are refused. The supply goes first: if the second write fails the next pass does both again.
+func (l *Lifecycle) answersLost(ctx context.Context, row Row, n int) error {
+	l.o.Log.Warn("pod lost its take answers", "pod", row.Name, "lost", n)
+	if err := l.endSupply(ctx, row.BatchID, []Row{row}, codeAnswerLost, "answers_lost"); err != nil {
+		return err
+	}
+	return l.toTerminating(ctx, row, codeAnswerLost, "stop", map[string]any{"reason": "answers_lost", "lost": n}, false)
 }
 
 // stop answers `stop` on the pod's next poll (state terminating) and deletes it after 60 s if it is still there (drain).

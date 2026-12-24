@@ -39,7 +39,8 @@ func canaryRenderID(id string) bool { return strings.HasPrefix(id, "mm-canary-")
 // tierB is the estimate's options.tier_b: nil is auto (on where the take has lyric lines, fits the runtime cap and the routed
 // backend has the capabilities), true is on and refuses where it cannot be (a closed capability is requireCaps's 503), false is off.
 // It runs after the plan is expanded and before requireCaps, so the needs it adds are checked with everything else.
-func (s *Service) resolveEars(ctx context.Context, pl *planner, st provider.State, tierB *bool) (earsPlan, error) {
+// pod is the pod estimate, whose runtime cap and quote are the pod's own (C397.7), or nil.
+func (s *Service) resolveEars(ctx context.Context, pl *planner, st provider.State, pod *podEstimate, tierB *bool) (earsPlan, error) {
 	explicit := tierB != nil
 	if !s.earsQ.on || (explicit && !*tierB) {
 		return nil, nil
@@ -87,7 +88,13 @@ func (s *Service) resolveEars(ctx context.Context, pl *planner, st provider.Stat
 			}
 		}
 		if qp == nil {
-			q, _, err := s.quoteInputs(ctx, s.o.Store.R, st)
+			var q spend.QuoteParams
+			var err error
+			if pod != nil {
+				q, _, err = s.podQuoteBase(ctx, st, pod)
+			} else {
+				q, _, err = s.quoteInputs(ctx, s.o.Store.R, st)
+			}
 			if err != nil {
 				return nil, err
 			}
