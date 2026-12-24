@@ -31,7 +31,8 @@ async function createAgentToken(base: string): Promise<void> {
   // take at 3 minutes and exhaust the agent's daily budget. The template runs with the allowed minimum; the floor itself is
   // asserted in m3-songwriting.spec.ts by raising the setting there.
   await post("PUT", "/human/api/settings/songwriting", { min_duration_s: 30 });
-  await post("PUT", "/human/api/spend/caps", { tokens: [{ token_id: tok.id, auto_approve_takes: 1, auto_approve_micro_usd: null, daily_budget_micro_usd: null }] });
+  // The agent's own daily budget: the seven-take batch of m3-approval.spec.ts reserves more than the default day of $1.
+  await post("PUT", "/human/api/spend/caps", { tokens: [{ token_id: tok.id, auto_approve_takes: 1, auto_approve_micro_usd: null, daily_budget_micro_usd: 3_000_000 }] });
 }
 
 /**
